@@ -56,16 +56,16 @@ on:
 
       auto-delete-dangerous-branches:
         description: >
-          If true, automatically delete non-default branches on push events
-          when zizmor finds dangerous-triggers findings. Sends a Slack
-          notification before deletion. Caller must grant contents:write and
-          id-token:write permissions.
+          If true, automatically delete branches for pull_request_target or
+          workflow_run findings on pull requests and non-default branch pushes.
+          Sends a Slack notification with the outcome. Needs contents:write
+          and id-token:write.
         required: false
         type: boolean
         default: false
 
       auto-delete-slack-channel-id:
-        description: Slack channel ID to notify before deleting a branch. Required when `auto-delete-dangerous-branches` is `true`.
+        description: Slack channel ID for branch deletion notifications. Required when `auto-delete-dangerous-branches` is `true`.
         required: false
         type: string
         default: ""
@@ -79,7 +79,7 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
 
     outputs:
-      has-dangerous-triggers: ${{ steps.check-dangerous-triggers.outputs.found }}
+      has-branch-deletion-findings: ${{ steps.check-branch-deletion-findings.outputs.found }}
 
     permissions:
       actions: read
@@ -188,26 +188,34 @@ jobs:
           path: results.sarif
           retention-days: 5
 
-      - name: Check for dangerous-triggers findings
-        id: check-dangerous-triggers
+      - name: Check for findings eligible for branch deletion
+        id: check-branch-deletion-findings
         if: ${{ !cancelled() && hashFiles('results.sarif') != '' }}
         shell: bash
         run: |
-          DANGEROUS=$(python3 -c "
+          python3 <<'PY' >> "$GITHUB_OUTPUT"
           import json
-          sarif = json.load(open('results.sarif'))
-          hits = [
-              r for run in sarif.get('runs', [])
-              for r in run.get('results', [])
-              if 'dangerous-triggers' in r.get('ruleId', '')
-          ]
-          print(len(hits))
-          ")
-          if [ "${DANGEROUS}" -gt 0 ]; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "found=false" >> "$GITHUB_OUTPUT"
-          fi
+
+          # issue_comment runs from the default branch. Zizmor uses the same
+          # rule ID for each dangerous trigger and names it at the start of
+          # the primary SARIF location message.
+          deletion_trigger_prefixes = ("pull_request_target ", "workflow_run ")
+          with open("results.sarif", encoding="utf-8") as report:
+              sarif = json.load(report)
+
+          found = any(
+              result.get("ruleId") == "zizmor/dangerous-triggers"
+              and any(
+                  location.get("message", {}).get("text", "").startswith(
+                      deletion_trigger_prefixes
+                  )
+                  for location in result.get("locations", [])
+              )
+              for run in sarif.get("runs", [])
+              for result in run.get("results", [])
+          )
+          print(f"found={str(found).lower()}")
+          PY
 
       - name: Upload to code-scanning
         id: upload-sarif
@@ -398,7 +406,7 @@ jobs:
     if: >-
       always() &&
       inputs.auto-delete-dangerous-branches &&
-      needs.analysis.outputs.has-dangerous-triggers == 'true' &&
+      needs.analysis.outputs.has-branch-deletion-findings == 'true' &&
       (github.event_name == 'push' || github.event_name == 'pull_request') &&
       (github.event_name != 'push' || github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ${{ inputs.runs-on }}
@@ -482,9 +490,8 @@ jobs:
                       "text": {
                           "type": "mrkdwn",
                           "text": (
-                              "zizmor found a `dangerous-triggers` finding in a workflow on this branch. "
-                              "Triggers such as `pull_request_target`, `issue_comment`, `issues`, or "
-                              "`workflow_run` can be exploitable the moment they exist on any branch."
+                              "zizmor found a `pull_request_target` or `workflow_run` finding "
+                              "in a workflow on this branch."
                           ),
                       },
                   },
