@@ -65,6 +65,21 @@ jobs:
 
 <!-- END_INPUTS -->
 
+## Cloud credential warnings
+
+After the action reads the secrets, it checks each value for a static cloud
+provider credential and writes a warning to the workflow log for each match.
+The action detects these types:
+
+- AWS access key ID and secret access key
+- GCP service account key and API key
+- Azure storage and Service Bus connection strings, storage account keys, and client secrets
+
+The warning contains the output variable name and the credential type only. The
+action never prints a secret value. The check is advisory, so it never fails the
+workflow. If you get a warning, replace the static credential with OIDC and
+short-lived credentials.
+
 ## Outputs
 
 <!-- BEGIN_OUTPUTS -->
