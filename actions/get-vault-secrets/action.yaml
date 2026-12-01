@@ -101,3 +101,15 @@ runs:
           ${{ steps.translate-secrets.outputs.secrets }}
         exportEnv: false # Never expose secrets as environment variables, as they can be stolen by malicious code
         ignoreNotFound: ${{ inputs.ignore_missing }}
+
+    # Warn when a secret looks like a static AWS, Azure or GCP credential.
+    # The check prints the variable name and the credential type only. It never
+    # prints a secret value, and it never fails the action.
+    - name: Detect cloud credentials
+      id: detect-cloud-credentials
+      shell: bash
+      env:
+        SECRETS: ${{ toJSON(steps.import-secrets.outputs) }}
+      run: |
+        "${GITHUB_ACTION_PATH}/detect-cloud-credentials.bash" ||
+          echo "::warning title=Cloud credential check failed::The action could not inspect the secrets."
