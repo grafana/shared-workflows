@@ -19,6 +19,7 @@ coverage/
 
 dist/
 !actions/signed-commits-info/dist/
+!actions/validate-renovate-config/dist/
 
 .*.bun-build
 

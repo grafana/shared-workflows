@@ -1,0 +1,15 @@
+{
+  "name": "@grafana/renovate-policy",
+  "private": true,
+  "version": "0.1.4",
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node --test *.test.cjs"
+  },
+  "dependencies": {
+    "json5": "2.2.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.0"
+  }
+}

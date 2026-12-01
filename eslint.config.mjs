@@ -80,6 +80,19 @@ export default defineConfig([
     },
   },
   {
+    files: ["actions/validate-renovate-config/**/*.cjs"],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: {
+      parserOptions: { projectService: false, project: false },
+      sourceType: "commonjs",
+      globals: { ...globals.node, CHECKER_VERSION: "readonly" },
+    },
+    rules: {
+      ...tseslint.configs.disableTypeChecked.rules,
+      "@typescript-eslint/no-require-imports": "off",
+    },
+  },
+  {
     files: ["test/**/*.ts"],
     ...eslintPluginJest.configs["flat/recommended"],
   },

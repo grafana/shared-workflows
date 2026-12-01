@@ -29,8 +29,13 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24"
-      - name: Policy unit tests
-        run: node --test actions/validate-renovate-config/check-policy.test.cjs
+      - name: Build and test the shared checker
+        working-directory: actions/validate-renovate-config
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm test
+          git diff --exit-code -- dist/
       - name: Create JSON5 fixture
         shell: bash
         run: |
