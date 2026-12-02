@@ -34,6 +34,14 @@ for (const branch of ["main", "master"]) {
   });
 }
 
+test("a tag named main still warns before login", () => {
+  const { warning } = roles.selectRole(
+    { VERSION: "v1", TIER: "prod" },
+    { ref: "refs/tags/main" },
+  );
+  expect(warning).toContain("refs/tags/main");
+});
+
 test("only annotates refused Vault logins with Vault errors", () => {
   const message = (code, body) =>
     `failed to retrieve vault token. code: ERR_NON_2XX_3XX_RESPONSE, message: Response code ${code} (Error), vaultResponse: ${JSON.stringify(body)}`;
