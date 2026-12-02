@@ -38,30 +38,26 @@ fi
 readonly COMMON_SECRETS GITHUB_OUTPUT MOUNT REPO REPO_OWNER REPO_SECRETS VERSION
 
 RESULT=""
+tier=open
+# Mappings are whitespace separated. Treat wildcard selectors literally.
+set -f
 
-# Function to split a string into parts
 split_string() {
-	local input_string="$1"
-	IFS='=' read -ra parts <<<"$input_string"
-
-	if [ "${#parts[@]}" -eq 2 ]; then
-		env_variable_name="${parts[0]}"
-		secret_parts="${parts[1]}"
-
-		IFS=':' read -ra secret_parts <<<"$secret_parts"
-
-		if [ "${#secret_parts[@]}" -eq 2 ]; then
-			secret_path="${secret_parts[0]}"
-			secret_key="${secret_parts[1]}"
-		fi
+	local mapping='^([^=]+)=([^=:]+):([^:]+)$'
+	if [[ ! $1 =~ $mapping ]]; then
+		echo "Invalid secret mapping. Expected NAME=path:key." >&2
+		exit 1
 	fi
+	env_variable_name=${BASH_REMATCH[1]}
+	secret_path=${BASH_REMATCH[2]}
+	secret_key=${BASH_REMATCH[3]}
 }
 
 # Translate the common secrets
 if [ -n "$COMMON_SECRETS" ]; then
 	for common_secret in $COMMON_SECRETS; do
 		split_string "$common_secret"
-		RESULT="${RESULT}${MOUNT}/data/common/$secret_path $secret_key | $env_variable_name;\n"
+		RESULT="${RESULT}${MOUNT}/data/common/$secret_path $secret_key | $env_variable_name;"$'\n'
 	done
 fi
 
@@ -69,12 +65,15 @@ fi
 if [ -n "$REPO_SECRETS" ]; then
 	for repo_secret in $REPO_SECRETS; do
 		split_string "$repo_secret"
-		RESULT="${RESULT}${MOUNT}/data/repo/$REPO/$secret_path $secret_key | $env_variable_name;\n"
+		if [[ $secret_path != open/* ]]; then
+			tier=prod
+		fi
+		RESULT="${RESULT}${MOUNT}/data/repo/$REPO/$secret_path $secret_key | $env_variable_name;"$'\n'
 	done
 fi
 
 readonly RESULT
 
 # Print the contents of the output file
-echo -e "Secrets that will be queried from Vault:\n$RESULT"
-echo -e "secrets<<EOF\n${RESULT}EOF" >"$GITHUB_OUTPUT"
+printf 'Secrets that will be queried from Vault:\n%s' "$RESULT"
+printf 'secrets<<EOF\n%sEOF\ntier=%s\n' "$RESULT" "$tier" >>"$GITHUB_OUTPUT"
