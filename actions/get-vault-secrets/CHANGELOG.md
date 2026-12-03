@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.0](https://github.com/grafana/shared-workflows/compare/get-vault-secrets/v2.1.0...get-vault-secrets/v2.2.0) (2026-12-03)
+
+
+### 🎉 Features
+
+* **get-vault-secrets:** select the Vault role from the secret tier ([#2408](https://github.com/grafana/shared-workflows/issues/2408)) ([e738da3](https://github.com/grafana/shared-workflows/commit/e738da399a9622ead407dc7654498f2427c99228))
+
 ## [2.1.0](https://github.com/grafana/shared-workflows/compare/get-vault-secrets/v2.0.2...get-vault-secrets/v2.1.0) (2026-09-15)
 
 

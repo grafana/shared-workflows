@@ -35,7 +35,7 @@ jobs:
 
     steps:
       - id: get-secrets
-        uses: grafana/shared-workflows/actions/get-vault-secrets@get-vault-secrets/v2.1.0
+        uses: grafana/shared-workflows/actions/get-vault-secrets@get-vault-secrets/v2.2.0
         with:
           # Secrets placed in the ci/common/<path> path in Vault
           common_secrets: |
