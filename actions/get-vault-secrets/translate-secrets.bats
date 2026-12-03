@@ -46,7 +46,8 @@ ci/data/common/secret1 key1 | SECRET1;
 ci/data/common/subfolder/secret2 key2 | SECRET2;
 ci/data/repo/grafana/myrepo/secret3 key3 | SECRET3;
 ci/data/repo/grafana/myrepo/subfolder/secret4 key4 | SECRET4;
-EOF" ]
+EOF
+tier=prod" ]
 }
 
 @test "Translate secrets (v2 schema uses the ci-<owner> mount)" {
@@ -65,11 +66,30 @@ ci-grafana/data/common/secret1 key1 | SECRET1;
 ci-grafana/data/common/subfolder/secret2 key2 | SECRET2;
 ci-grafana/data/repo/grafana/myrepo/secret3 key3 | SECRET3;
 ci-grafana/data/repo/grafana/myrepo/subfolder/secret4 key4 | SECRET4;
-EOF" ]
+EOF
+tier=prod" ]
 }
 
 @test "Check if REPO_OWNER environment variable is set for v2" {
 	VERSION="v2" REPO_OWNER="" run ./translate-secrets.bash
 	[ "$status" -ne 0 ]
 	[ "${lines[0]}" = "Error: REPO_OWNER environment variable is not set." ]
+}
+
+@test "Only repo paths determine the tier" {
+	for REPO_SECRETS in "" "A=open/service:key B=open/other:key"; do
+		run ./translate-secrets.bash
+		[ "$status" -eq 0 ]
+		grep -qx tier=open "$GITHUB_OUTPUT"
+		: > "$GITHUB_OUTPUT"
+	done
+	REPO_SECRETS="A=openly/service:key B=open/other:key" run ./translate-secrets.bash
+	[ "$status" -eq 0 ]
+	grep -qx tier=prod "$GITHUB_OUTPUT"
+}
+
+@test "Reject a malformed mapping after a valid one" {
+	REPO_SECRETS="A=open/service:key broken" run ./translate-secrets.bash
+	[ "$status" -ne 0 ]
+	[ ! -s "$GITHUB_OUTPUT" ]
 }

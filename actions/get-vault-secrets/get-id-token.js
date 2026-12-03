@@ -136,4 +136,5 @@ module.exports = async function getIDToken({
 
   core.setSecret(jwt);
   core.setOutput("github-jwt", jwt);
+  return jwt;
 };

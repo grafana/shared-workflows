@@ -3,10 +3,8 @@ description: Composite action (step) to get secrets from Grafana Labs' Vault ins
 inputs:
   version:
     description: |
-      Version of the vault-secrets schema to use. Valid values are `v1` or `v2`.
-      `v1` (default) reads from the shared `ci` mount using the
-      `vault-github-actions` role. `v2` reads from a per-org `ci-<owner>` mount
-      using the `ci-<owner>` role.
+      Vault schema version. `v1` (default) reads from the shared `ci` mount.
+      `v2` reads from the per-org `ci-<owner>` mount.
     default: v1
   repo_secrets:
     description: |
@@ -80,10 +78,19 @@ runs:
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         VAULT_INSTANCE: ${{ inputs.vault_instance }}
+        TIER: ${{ steps.translate-secrets.outputs.tier }}
+        VERSION: ${{ inputs.version }}
+        OWNER: ${{ github.repository_owner }}
       with:
         script: |
           const getIDToken = require(`${process.env.GITHUB_ACTION_PATH}/get-id-token.js`);
-          await getIDToken({ core });
+          const jwt = await getIDToken({ core });
+          if (!jwt) return;
+          const { selectRole } = require(`${process.env.GITHUB_ACTION_PATH}/tier-role.js`);
+          const claims = JSON.parse(Buffer.from(jwt.split(".")[1], "base64url"));
+          const { role, warning } = selectRole(process.env, claims);
+          core.setOutput("role", role);
+          if (warning) core.warning(warning);
 
       # Get the secrets
     - name: Import Secrets
@@ -91,7 +98,7 @@ runs:
       uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
       with:
         url: "https://vault-github-actions.grafana-${{ inputs.vault_instance }}.net/"
-        role: ${{ inputs.version == 'v2' && format('ci-{0}', github.repository_owner) || 'vault-github-actions' }}
+        role: ${{ steps.get-github-jwt-token.outputs.role }}
         path: github-actions-oidc
         method: jwt
         jwtGithubAudience: "https://vault-github-actions.grafana-${{ inputs.vault_instance }}.net"
@@ -101,3 +108,14 @@ runs:
           ${{ steps.translate-secrets.outputs.secrets }}
         exportEnv: false # Never expose secrets as environment variables, as they can be stolen by malicious code
         ignoreNotFound: ${{ inputs.ignore_missing }}
+
+    - name: Explain a refused Vault login
+      if: failure() && steps.import-secrets.outcome == 'failure' && startsWith(steps.import-secrets.outputs.errorMessage, 'failed to retrieve vault token.')
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        VERSION: ${{ inputs.version }}
+        LOGIN_ERROR: ${{ steps.import-secrets.outputs.errorMessage }}
+      with:
+        script: |
+          const { isVaultRefusal, guidance } = require(`${process.env.GITHUB_ACTION_PATH}/tier-role.js`);
+          if (isVaultRefusal(process.env.LOGIN_ERROR)) core.error(guidance(process.env.VERSION));

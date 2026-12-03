@@ -6,6 +6,11 @@
 From a `grafana/` org repository, get a secret from the Grafana vault instance.
 The secret format is defined here: <https://github.com/hashicorp/vault-action>
 
+The action selects the open role when every repository path starts with `open/`
+or when only common secrets are requested. A mixed request uses the prod role.
+For v1, a prod-tier job in the `secrets-prod` GitHub Environment uses the release
+role. Common secrets are supported on v1 only.
+
 ## Examples
 
 To access the secrets, you need to read from the JSON `secrets` output of the action: `${{ fromJSON(steps.get-secrets.outputs.secrets).SECRET1 }}`.
@@ -61,7 +66,7 @@ jobs:
 | `ignore_missing` | Boolean | No       | `false` | When set to true, prevents the action from failing when a secret does not exist.                                                                                                                                                                                       |
 | `repo_secrets`   | String  | No       |         | Repository-specific secret mapping. Only Grafana Labs employees can list these secrets in Vault. These secrets are stored in the `ci/data/repo/grafana/<repo name>/<secret path>` path in Vault. Ex: `repo_secrets: \| ENVVAR1=secretpath:key ENVVAR2=secretpath:key2` |
 | `vault_instance` | String  | No       | `ops`   | The Vault instance to use (`dev` or `ops`). Defaults to `ops`.                                                                                                                                                                                                         |
-| `version`        | String  | No       | `v1`    | Version of the vault-secrets schema to use. Valid values are `v1` or `v2`. `v1` (default) reads from the shared `ci` mount using the `vault-github-actions` role. `v2` reads from a per-org `ci-<owner>` mount using the `ci-<owner>` role.                            |
+| `version`        | String  | No       | `v1`    | Vault schema version. `v1` (default) reads from the shared `ci` mount. `v2` reads from the per-org `ci-<owner>` mount.                                                                                                                                                 |
 
 <!-- END_INPUTS -->
 
