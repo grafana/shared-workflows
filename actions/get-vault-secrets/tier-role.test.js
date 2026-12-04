@@ -42,6 +42,20 @@ test("a tag named main still warns before login", () => {
   expect(warning).toContain("refs/tags/main");
 });
 
+for (const claims of [{ ref: "" }, {}]) {
+  test(`an empty or missing ref selects a role (${JSON.stringify(claims)})`, () => {
+    expect(roles.selectRole({ VERSION: "v1", TIER: "open" }, claims)).toEqual({
+      role: "vault-github-actions-open",
+    });
+    const { role, warning } = roles.selectRole(
+      { VERSION: "v1", TIER: "prod" },
+      claims,
+    );
+    expect(role).toBe("vault-github-actions");
+    expect(warning).toContain("an empty ref");
+  });
+}
+
 test("only annotates refused Vault logins with Vault errors", () => {
   const message = (code, body) =>
     `failed to retrieve vault token. code: ERR_NON_2XX_3XX_RESPONSE, message: Response code ${code} (Error), vaultResponse: ${JSON.stringify(body)}`;
