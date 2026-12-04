@@ -110,7 +110,7 @@ runs:
         ignoreNotFound: ${{ inputs.ignore_missing }}
 
     - name: Explain a refused Vault login
-      if: failure() && steps.import-secrets.outcome == 'failure' && startsWith(steps.import-secrets.outputs.errorMessage, 'failed to retrieve vault token.')
+      if: failure() && steps.translate-secrets.outputs.tier == 'prod' && steps.import-secrets.outcome == 'failure' && startsWith(steps.import-secrets.outputs.errorMessage, 'failed to retrieve vault token.')
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         VERSION: ${{ inputs.version }}
