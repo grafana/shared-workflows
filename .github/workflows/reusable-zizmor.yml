@@ -343,7 +343,7 @@ jobs:
 
       - id: get-secrets
         name: Get Prometheus secrets from Vault
-        uses: grafana/shared-workflows/actions/get-vault-secrets@4e6a096e033d00f25363adb1dc75b7e56ecdb7c6
+        uses: grafana/shared-workflows/actions/get-vault-secrets@7f79cfb9ffb287b9b311a6f36d9deb45bfd088fc # get-vault-secrets/v2.2.0
         with:
           common_secrets: |
             PROMETHEUS_URL=grafana-bench:prometheus_url
@@ -507,7 +507,7 @@ jobs:
           PY
 
       - name: Notify Slack
-        uses: grafana/shared-workflows/actions/send-slack-message@551bc8d50017d3e95d5da3f8a4826e733a208dc0 # send-slack-message/v3.0.2
+        uses: grafana/shared-workflows/actions/send-slack-message@821c0ca79d0d6a35386cead06fa6dacadbb70770 # send-slack-message/v3.0.3
         with:
           method: chat.postMessage
           payload: ${{ steps.slack-payload.outputs.payload }}
