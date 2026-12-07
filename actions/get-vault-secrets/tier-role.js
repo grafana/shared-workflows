@@ -9,8 +9,9 @@ function guidance(version) {
   return `Move the secret under open/, skip the read on this ref, or run on refs/heads/main or refs/heads/master.${release} See ${docs}`;
 }
 
-function selectRole({ VERSION, OWNER, TIER }, { ref, environment }) {
-  if (typeof ref !== "string" || !ref || !["open", "prod"].includes(TIER)) {
+// A deployment created from a SHA has an empty ref.
+function selectRole({ VERSION, OWNER, TIER }, { ref = "", environment }) {
+  if (typeof ref !== "string" || !["open", "prod"].includes(TIER)) {
     throw new Error("Unable to determine the Vault tier or OIDC ref.");
   }
   const base = VERSION === "v1" ? "vault-github-actions" : `ci-${OWNER}`;
@@ -23,7 +24,7 @@ function selectRole({ VERSION, OWNER, TIER }, { ref, environment }) {
   }
   return {
     role: base,
-    warning: `Vault will refuse this prod-tier login on ${ref} once tiering is enforced. ${guidance(VERSION)}`,
+    warning: `Vault will refuse this prod-tier login on ${ref || "an empty ref"} once tiering is enforced. ${guidance(VERSION)}`,
   };
 }
 
