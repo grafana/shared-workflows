@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/grafana/shared-workflows/compare/get-vault-secrets/v2.2.0...get-vault-secrets/v2.2.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* **get-vault-secrets:** accept an empty ref and read the open tier in pull request tests ([#2412](https://github.com/grafana/shared-workflows/issues/2412)) ([59dc8f4](https://github.com/grafana/shared-workflows/commit/59dc8f431366634dacf9eb243cb443bc8f9953ff))
+
 ## [2.2.0](https://github.com/grafana/shared-workflows/compare/get-vault-secrets/v2.1.0...get-vault-secrets/v2.2.0) (2026-12-03)
 
 
