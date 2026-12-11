@@ -2,7 +2,7 @@
 
 Downloads an artifact from the last successful run of a workflow on a specific branch. This is useful for retrieving build state from previous deployments (e.g., component tags, digests) without relying on third-party actions.
 
-Uses only first-party GitHub actions (`actions/github-script` and `actions/download-artifact`) to query for the most recent successful workflow run and download the specified artifact.
+Uses only the first-party `actions/github-script` action. It reads the first page of unexpired repository artifacts with the given name and picks the newest one by creation time. The artifacts API does not return a stable order, so if that artifact is older than 5 days, it repeats the lookup up to 5 times to find a newer commit. If every attempt is still older than 5 days, it downloads the newest artifact it saw.
 
 ## Inputs
 
