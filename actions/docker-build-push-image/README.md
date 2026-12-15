@@ -44,7 +44,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: grafana/shared-workflows/actions/docker-build-push-image@docker-build-push-image/v1.0.0
+      - uses: grafana/shared-workflows/actions/docker-build-push-image@docker-build-push-image/v1.1.0
         with:
           platforms: linux/arm64,linux/amd64
           tags: |

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/grafana/shared-workflows/compare/docker-build-push-image/v1.0.0...docker-build-push-image/v1.1.0) (2026-12-15)
+
+
+### 🎉 Features
+
+* **docker-build-push-image:** allow disabling qemu setup ([#2417](https://github.com/grafana/shared-workflows/issues/2417)) ([fdca89b](https://github.com/grafana/shared-workflows/commit/fdca89b301c4bb7642c9d4d987bb63c0dd234df1))
+
 ## [1.0.0](https://github.com/grafana/shared-workflows/compare/docker-build-push-image/v0.3.5...docker-build-push-image/v1.0.0) (2026-11-03)
 
 
