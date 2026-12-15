@@ -18,13 +18,16 @@ rules:
       - runner-type-manifest
       - runner-type-x64
 
-    # TODO: these two are forwarding gaps, not deliberate omissions -- the
-    # workflow should accept them and pass them through to the action. Left
-    # listed here so this check can be enabled now; adding inputs to a released
-    # reusable workflow belongs in its own PR. See issue #1466.
+    # TODO: annotations and builder are forwarding gaps, not deliberate
+    # omissions -- the workflow should accept them and pass them through to the
+    # action. Left listed here so this check can be enabled now; adding inputs
+    # to a released reusable workflow belongs in its own PR. See issue #1466.
+    # setup-qemu is action-only because docker-build-push-multiarch builds each
+    # platform on its native runner rather than using QEMU emulation.
     action-only-inputs:
       - annotations
       - builder
+      - setup-qemu
 
     # The workflow builds one image per platform and merges them into a manifest,
     # so these describe the fan-out and the merged result. The action, which only
