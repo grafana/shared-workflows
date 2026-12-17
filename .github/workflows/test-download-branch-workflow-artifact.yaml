@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
 
       - name: Run unit tests
-        run: node --test actions/download-branch-workflow-artifact/download-artifact.test.js
+        run: node --test actions/download-branch-workflow-artifact/find-artifact-run.test.js
 
   # No successful run exists for a nonexistent workflow, so the action should
   # report found=false with an empty run-id. Fully hermetic (read-only).

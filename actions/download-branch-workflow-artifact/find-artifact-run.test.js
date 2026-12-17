@@ -1,10 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
 const { test } = require("node:test");
-const { downloadBranchWorkflowArtifact } = require("./download-artifact.js");
+const { findArtifactRun } = require("./find-artifact-run.js");
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 function makeCore() {
@@ -17,17 +14,10 @@ function makeCore() {
   };
 }
 
-function makeTempZipPath(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dl-artifact-test-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return path.join(dir, "artifact.zip");
-}
-
 const context = { repo: { owner: "grafana", repo: "example" } };
 
-test("selects newest trusted run artifact and ignores forks", async (t) => {
+test("selects newest trusted run artifact and ignores forks", async () => {
   const core = makeCore();
-  const zipPath = makeTempZipPath(t);
   const inspectedRuns = [];
 
   const github = {
@@ -99,49 +89,32 @@ test("selects newest trusted run artifact and ignores forks", async (t) => {
                     expired: false,
                     created_at: "2026-12-16T10:01:00Z",
                   },
-                  {
-                    id: 11,
-                    name: "component-tags",
-                    expired: false,
-                    created_at: "2026-12-16T10:02:00Z",
-                  },
                 ],
               },
             };
           }
           throw new Error(`unexpected run ${run_id}`);
         },
-        async downloadArtifact({ artifact_id }) {
-          assert.equal(artifact_id, 11);
-          return { data: Buffer.from("zip-bytes") };
-        },
       },
     },
   };
 
-  const result = await downloadBranchWorkflowArtifact({
+  const result = await findArtifactRun({
     github,
     context,
     core,
     workflow: "deploy-prod.yml",
     branch: "main",
     artifactName: "component-tags",
-    zipPath,
   });
 
   assert.deepEqual(inspectedRuns, [250, 200]);
-  assert.deepEqual(result, { found: true, runId: "200", zipPath });
-  assert.deepEqual(core.outputs, {
-    found: "true",
-    "run-id": "200",
-    "zip-path": zipPath,
-  });
-  assert.equal(fs.readFileSync(zipPath, "utf8"), "zip-bytes");
+  assert.deepEqual(result, { runId: "200" });
+  assert.deepEqual(core.outputs, { "run-id": "200" });
 });
 
-test("skips failing lookup and handles download errors", async (t) => {
+test("skips failing run artifact lookup and checks older runs", async () => {
   const core = makeCore();
-  const zipPath = makeTempZipPath(t);
 
   const github = {
     rest: {
@@ -185,52 +158,78 @@ test("skips failing lookup and handles download errors", async (t) => {
             },
           };
         },
-        async downloadArtifact() {
-          throw new Error("download failed");
-        },
       },
     },
   };
 
-  const result = await downloadBranchWorkflowArtifact({
+  const result = await findArtifactRun({
     github,
     context,
     core,
     workflow: "deploy-prod.yml",
     branch: "main",
     artifactName: "component-tags",
-    zipPath,
   });
 
-  assert.deepEqual(result, { found: false, runId: "" });
-  assert.deepEqual(core.outputs, { found: "false", "run-id": "" });
-  assert.equal(fs.existsSync(zipPath), false);
+  assert.deepEqual(result, { runId: "1" });
+  assert.deepEqual(core.outputs, { "run-id": "1" });
 });
 
-test("returns found=false when listWorkflowRuns fails", async (t) => {
-  const core = makeCore();
-  const zipPath = makeTempZipPath(t);
-
-  const github = {
-    rest: {
-      actions: {
-        async listWorkflowRuns() {
-          throw new Error("Not Found");
+test("returns empty run-id on list failure or missing artifact", async () => {
+  const core1 = makeCore();
+  const result1 = await findArtifactRun({
+    github: {
+      rest: {
+        actions: {
+          async listWorkflowRuns() {
+            throw new Error("Not Found");
+          },
         },
       },
     },
-  };
-
-  const result = await downloadBranchWorkflowArtifact({
-    github,
     context,
-    core,
+    core: core1,
     workflow: "missing.yml",
     branch: "main",
     artifactName: "component-tags",
-    zipPath,
   });
 
-  assert.deepEqual(result, { found: false, runId: "" });
-  assert.deepEqual(core.outputs, { found: "false", "run-id": "" });
+  assert.deepEqual(result1, { runId: "" });
+  assert.deepEqual(core1.outputs, { "run-id": "" });
+
+  const core2 = makeCore();
+  const result2 = await findArtifactRun({
+    github: {
+      rest: {
+        actions: {
+          async listWorkflowRuns() {
+            return {
+              data: {
+                workflow_runs: [
+                  {
+                    id: 10,
+                    created_at: "2026-12-17T00:00:00Z",
+                    head_sha: "sha10",
+                    head_repository: { id: 1 },
+                    repository: { id: 1 },
+                  },
+                ],
+              },
+            };
+          },
+          async listWorkflowRunArtifacts() {
+            return { data: { artifacts: [] } };
+          },
+        },
+      },
+    },
+    context,
+    core: core2,
+    workflow: "deploy-prod.yml",
+    branch: "main",
+    artifactName: "component-tags",
+  });
+
+  assert.deepEqual(result2, { runId: "" });
+  assert.deepEqual(core2.outputs, { "run-id": "" });
 });

@@ -6,13 +6,13 @@ on:
       - main
     paths:
       - actions/component-change-detection/**
-      - actions/download-branch-workflow-artifact/download-artifact.js
+      - actions/download-branch-workflow-artifact/find-artifact-run.js
       - .github/workflows/test-component-change-detection.yml
 
   pull_request:
     paths:
       - actions/component-change-detection/**
-      - actions/download-branch-workflow-artifact/download-artifact.js
+      - actions/download-branch-workflow-artifact/find-artifact-run.js
       - .github/workflows/test-component-change-detection.yml
     types:
       - edited
