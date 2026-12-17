@@ -45,96 +45,34 @@ runs:
       id: download-previous-tags
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_WORKFLOW: ${{ inputs.previous-tags-source }}
+        INPUT_BRANCH: main
         ARTIFACT_NAME: component-tags
         ZIP_PATH: ${{ runner.temp }}/component-tags.zip
       with:
+        # ACTION_PATH, not GITHUB_ACTION_PATH: inside a `uses:` step the latter points
+        # at github-script's own directory rather than this action's.
         script: |
-          const fs = require('fs');
-          const artifactName = process.env.ARTIFACT_NAME;
-          const zipPath = process.env.ZIP_PATH;
-          const maxRetries = 5;
-          const fiveDaysMs = 5 * 24 * 60 * 60 * 1000;
-
-          // The artifacts API returns an unstable order. An artifact older than 5 days is read again, up to 5 times, to find a newer commit.
-          const seenArtifacts = new Map();
-
-          const newestOf = () => {
-            const artifacts = [...seenArtifacts.values()];
-            artifacts.sort((left, right) => {
-              const byCreatedAt = (Date.parse(right.created_at) || 0) - (Date.parse(left.created_at) || 0);
-              return byCreatedAt !== 0 ? byCreatedAt : right.id - left.id;
-            });
-            return artifacts[0];
-          };
-
-          let newest;
-          for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            let listFailed = false;
-
-            try {
-              const artifacts = await github.rest.actions.listArtifactsForRepo({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                name: artifactName,
-                per_page: 100
-              });
-
-              for (const artifact of artifacts.data.artifacts) {
-                if (artifact.name === artifactName && !artifact.expired) {
-                  seenArtifacts.set(artifact.id, artifact);
-                }
-              }
-            } catch (error) {
-              listFailed = true;
-              console.log(`Listing ${artifactName} artifacts failed on attempt ${attempt + 1}: ${error.message}`);
-            }
-
-            newest = newestOf();
-            const createdAtMs = newest ? Date.parse(newest.created_at) || 0 : 0;
-            const stale = Boolean(newest) && createdAtMs < Date.now() - fiveDaysMs;
-            if (!stale && !listFailed) {
-              break;
-            }
-            if (attempt === maxRetries) {
-              break;
-            }
-
-            if (stale) {
-              console.log(`Stored ${artifactName} artifact ${newest.id} created at ${newest.created_at} is older than 5 days. Searching again for a newer commit (${attempt + 1}/${maxRetries}).`);
-            }
-            await new Promise(resolve => setTimeout(resolve, 1000));
-          }
-
-          if (!newest) {
-            console.log(`No unexpired ${artifactName} artifact found`);
-            return;
-          }
-
-          if ((Date.parse(newest.created_at) || 0) < Date.now() - fiveDaysMs) {
-            console.log(`No ${artifactName} artifact newer than 5 days after ${maxRetries} retries. Using artifact ${newest.id} created at ${newest.created_at}.`);
-          }
-
-          const runId = newest.workflow_run ? String(newest.workflow_run.id) : '';
-          const headSha = newest.workflow_run && newest.workflow_run.head_sha ? newest.workflow_run.head_sha : 'unknown';
-          console.log(`Selected ${artifactName} artifact ${newest.id} created at ${newest.created_at} from commit ${headSha} by run ${runId || 'unknown'}`);
-
-          try {
-            const download = await github.rest.actions.downloadArtifact({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              artifact_id: newest.id,
-              archive_format: 'zip'
-            });
-            fs.writeFileSync(zipPath, Buffer.from(download.data));
-          } catch (error) {
-            console.log(`Downloading artifact ${newest.id} failed: ${error.message}`);
-            return;
-          }
-
-          core.setOutput('zip-path', zipPath);
+          const path = require("node:path");
+          const { downloadBranchWorkflowArtifact } = require(
+            path.resolve(
+              process.env.ACTION_PATH,
+              "../download-branch-workflow-artifact/download-artifact.js",
+            ),
+          );
+          await downloadBranchWorkflowArtifact({
+            github,
+            context,
+            core,
+            workflow: process.env.INPUT_WORKFLOW,
+            branch: process.env.INPUT_BRANCH,
+            artifactName: process.env.ARTIFACT_NAME,
+            zipPath: process.env.ZIP_PATH,
+          });
 
     - name: Extract previous component tags
-      if: steps.download-previous-tags.outputs.zip-path != ''
+      if: steps.download-previous-tags.outputs.found == 'true'
       shell: bash
       env:
         ZIP_PATH: ${{ steps.download-previous-tags.outputs.zip-path }}
