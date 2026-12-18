@@ -45,21 +45,28 @@ jobs:
 
 <!-- BEGIN_INPUTS -->
 
-| Name                   | Type    | Required | Default                | Description                                                                                                      |
-| ---------------------- | ------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `base-sha`             | String  | No       |                        | Single baseline commit SHA (mutually exclusive with previous-tags-source and tags-file)                          |
-| `config-file`          | String  | No       | `.component-deps.yaml` | Path to component dependencies YAML file                                                                         |
-| `excludes`             | String  | No       |                        | Extra glob patterns to exclude from build detection (newline-separated)                                          |
-| `force-all`            | Boolean | No       | `false`                | Force all components to build, test, and deploy                                                                  |
-| `force-components`     | String  | No       |                        | Comma-separated list of components to force                                                                      |
-| `force-rebuild-all`    | Boolean | No       | `false`                | Alias for force-all (kept for backwards compatibility)                                                           |
-| `output-file`          | String  | No       |                        | Path to write full DetectionResult JSON                                                                          |
-| `overrides-file`       | String  | No       |                        | Optional path to external overrides JSON file                                                                    |
-| `overrides-outcome`    | String  | No       |                        | Outcome of external overrides pre-step (fails open if non-empty and not success)                                 |
-| `previous-tags-source` | String  | No       |                        | Workflow name to download previous component-tags artifact from (mutually exclusive with tags-file and base-sha) |
-| `tags-file`            | String  | No       |                        | Path to component-tags JSON file (mutually exclusive with previous-tags-source and base-sha)                     |
-| `target-ref`           | String  | No       | `HEAD`                 | Git ref to compare against                                                                                       |
-| `test-excludes`        | String  | No       |                        | Extra glob patterns to exclude from test detection (newline-separated)                                           |
+| Name                     | Type    | Required | Default                | Description                                                                                                      |
+| ------------------------ | ------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `base-sha`               | String  | No       |                        | Single baseline commit SHA (mutually exclusive with previous-tags-source and tags-file)                          |
+| `config-file`            | String  | No       | `.component-deps.yaml` | Path to component dependencies YAML file                                                                         |
+| `excludes`               | String  | No       |                        | Extra glob patterns to exclude from build detection (newline-separated)                                          |
+| `force-all`              | Boolean | No       | `false`                | Force all components to build, test, and deploy                                                                  |
+| `force-components`       | String  | No       |                        | Comma-separated list of components to force                                                                      |
+| `force-rebuild-all`      | Boolean | No       | `false`                | Alias for force-all (kept for backwards compatibility)                                                           |
+| `output-file`            | String  | No       |                        | Path to write full DetectionResult JSON                                                                          |
+| `overrides-file`         | String  | No       |                        | Optional path to external overrides JSON file                                                                    |
+| `overrides-outcome`      | String  | No       |                        | Outcome of external overrides pre-step (fails open if non-empty and not success)                                 |
+| `post-preview-comment`   | Boolean | No       | `false`                | Post or update the preview comment on same-repo pull requests (requires pull-requests: write)                    |
+| `preview-artifact-name`  | String  | No       |                        | Optional artifact name to upload the rendered preview markdown when render-preview is true                       |
+| `preview-baseline-label` | String  | No       |                        | Human-readable label for the build baseline in the preview comment                                               |
+| `preview-details-link`   | String  | No       |                        | Optional markdown link to workflow logs shown in the preview header                                              |
+| `preview-output-file`    | String  | No       |                        | Path to write rendered preview markdown (defaults to runner.temp/deployment-preview-comment.md)                  |
+| `previous-tags-source`   | String  | No       |                        | Workflow name to download previous component-tags artifact from (mutually exclusive with tags-file and base-sha) |
+| `render-preview`         | Boolean | No       | `false`                | Render markdown deployment preview comment and write it to step summary                                          |
+| `tags-file`              | String  | No       |                        | Path to component-tags JSON file (mutually exclusive with previous-tags-source and base-sha)                     |
+| `target-ref`             | String  | No       | `HEAD`                 | Git ref to compare against                                                                                       |
+| `test-base-sha`          | String  | No       |                        | Optional separate baseline commit SHA for test detection (for example, pull request base SHA)                    |
+| `test-excludes`          | String  | No       |                        | Extra glob patterns to exclude from test detection (newline-separated)                                           |
 
 <!-- END_INPUTS -->
 
@@ -67,16 +74,22 @@ jobs:
 
 <!-- BEGIN_OUTPUTS -->
 
-| Name                         | Description                                                                             |
-| ---------------------------- | --------------------------------------------------------------------------------------- |
-| `build_changes_json`         | Effective build changes as JSON object                                                  |
-| `changed_components_bin`     | Path to the compiled changed-components binary                                          |
-| `changes_json`               | Effective build changes as JSON object (e.g., {"apiserver": true, "controller": false}) |
-| `components_json`            | List of all components as JSON array (e.g., ["apiserver", "controller"])                |
-| `deploy_changes_json`        | Effective deploy changes as JSON object                                                 |
-| `deployable_components_json` | List of deployable components as JSON array                                             |
-| `results_file`               | Path to full DetectionResult JSON file                                                  |
-| `test_changes_json`          | Effective test changes as JSON object                                                   |
+| Name                            | Description                                                                             |
+| ------------------------------- | --------------------------------------------------------------------------------------- |
+| `any_build_changed`             | Whether any deployable component needs building (true/false)                            |
+| `any_test_changed`              | Whether any component needs testing (true/false)                                        |
+| `build_changes_json`            | Effective build changes as JSON object                                                  |
+| `changed_build_components_json` | List of deployable components that need building as JSON array                          |
+| `changed_components_bin`        | Path to the compiled changed-components binary                                          |
+| `changed_test_components_json`  | List of components that need testing as JSON array                                      |
+| `changes_json`                  | Effective build changes as JSON object (e.g., {"apiserver": true, "controller": false}) |
+| `components_json`               | List of all components as JSON array (e.g., ["apiserver", "controller"])                |
+| `deploy_changes_json`           | Effective deploy changes as JSON object                                                 |
+| `deployable_components_json`    | List of deployable components as JSON array                                             |
+| `preview_file`                  | Path to rendered preview markdown file                                                  |
+| `results_file`                  | Path to full DetectionResult JSON file                                                  |
+| `test_changes_json`             | Effective test changes as JSON object                                                   |
+| `test_results_file`             | Path to test DetectionResult JSON file                                                  |
 
 <!-- END_OUTPUTS -->
 

@@ -134,6 +134,8 @@ func runDetect(args []string) error {
 	}
 
 	if opts.githubOutputPath != "" {
+		changedBuild := collectChanged(result.DeployableComponents, result.BuildChanges)
+		changedTest := collectChanged(result.ComponentOrder, result.TestChanges)
 		lines := []string{
 			fmt.Sprintf("changes_json=%s", mustMarshalJSON(result.BuildChanges)),
 			fmt.Sprintf("build_changes_json=%s", mustMarshalJSON(result.BuildChanges)),
@@ -141,6 +143,10 @@ func runDetect(args []string) error {
 			fmt.Sprintf("deploy_changes_json=%s", mustMarshalJSON(result.DeployChanges)),
 			fmt.Sprintf("components_json=%s", mustMarshalJSON(result.ComponentOrder)),
 			fmt.Sprintf("deployable_components_json=%s", mustMarshalJSON(result.DeployableComponents)),
+			fmt.Sprintf("any_build_changed=%t", len(changedBuild) > 0),
+			fmt.Sprintf("any_test_changed=%t", len(changedTest) > 0),
+			fmt.Sprintf("changed_build_components_json=%s", mustMarshalJSON(changedBuild)),
+			fmt.Sprintf("changed_test_components_json=%s", mustMarshalJSON(changedTest)),
 		}
 		if opts.outputPath != "" {
 			lines = append(lines, fmt.Sprintf("results_file=%s", opts.outputPath))
@@ -239,6 +245,16 @@ func splitCSV(raw string) []string {
 		trimmed := strings.TrimSpace(part)
 		if trimmed != "" {
 			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func collectChanged(order []string, changes map[string]bool) []string {
+	out := make([]string, 0, len(order))
+	for _, comp := range order {
+		if changes[comp] {
+			out = append(out, comp)
 		}
 	}
 	return out

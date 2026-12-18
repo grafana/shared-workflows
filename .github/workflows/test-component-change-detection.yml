@@ -91,16 +91,18 @@ jobs:
           RESULTS_FILE: ${{ steps.test.outputs.results_file }}
         run: ./actions/component-change-detection/scripts/validate-outputs.sh
 
-      - name: Test Component Change Detection (base-sha mode)
+      - name: Test Component Change Detection (base-sha + test-base-sha + preview)
         id: test-base-sha
         uses: ./actions/component-change-detection
         with:
           config-file: actions/component-change-detection/test-fixtures/.component-deps.yaml
           base-sha: HEAD
+          test-base-sha: HEAD
           target-ref: HEAD
+          render-preview: true
           output-file: ${{ runner.temp }}/base-sha-results.json
 
-      - name: Validate base-sha outputs and format-preview
+      - name: Validate base-sha, test-base-sha, and preview outputs
         env:
           CHANGES_JSON: ${{ steps.test-base-sha.outputs.changes_json }}
           BUILD_CHANGES_JSON: ${{ steps.test-base-sha.outputs.build_changes_json }}
@@ -108,12 +110,19 @@ jobs:
           DEPLOY_CHANGES_JSON: ${{ steps.test-base-sha.outputs.deploy_changes_json }}
           COMPONENTS_JSON: ${{ steps.test-base-sha.outputs.components_json }}
           DEPLOYABLE_COMPONENTS_JSON: ${{ steps.test-base-sha.outputs.deployable_components_json }}
+          ANY_BUILD_CHANGED: ${{ steps.test-base-sha.outputs.any_build_changed }}
+          ANY_TEST_CHANGED: ${{ steps.test-base-sha.outputs.any_test_changed }}
+          CHANGED_BUILD_COMPONENTS_JSON: ${{ steps.test-base-sha.outputs.changed_build_components_json }}
+          CHANGED_TEST_COMPONENTS_JSON: ${{ steps.test-base-sha.outputs.changed_test_components_json }}
           RESULTS_FILE: ${{ steps.test-base-sha.outputs.results_file }}
-          BIN_PATH: ${{ steps.test-base-sha.outputs.changed_components_bin }}
+          TEST_RESULTS_FILE: ${{ steps.test-base-sha.outputs.test_results_file }}
+          PREVIEW_FILE: ${{ steps.test-base-sha.outputs.preview_file }}
         run: |
           ./actions/component-change-detection/scripts/validate-outputs.sh
-          "$BIN_PATH" format-preview \
-            --results "$RESULTS_FILE" \
-            --baseline-sha "$(git rev-parse HEAD)" \
-            --output "${RUNNER_TEMP}/preview.md"
-          test -s "${RUNNER_TEMP}/preview.md"
+          test "${ANY_BUILD_CHANGED}" = "false"
+          test "${ANY_TEST_CHANGED}" = "false"
+          test "${CHANGED_BUILD_COMPONENTS_JSON}" = "[]"
+          test "${CHANGED_TEST_COMPONENTS_JSON}" = "[]"
+          test -s "${TEST_RESULTS_FILE}"
+          test -s "${PREVIEW_FILE}"
+          grep -q "<!-- component-change-detection:preview -->" "${PREVIEW_FILE}"

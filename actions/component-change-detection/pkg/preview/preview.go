@@ -51,7 +51,7 @@ func Format(opts Options) string {
 		testBaselineLabel = "PR base"
 	}
 
-	baselineShort := shortSHA(opts.BaselineSHA, 7)
+	baselineLabel := resolveBaselineLabel(opts.BaselineSHA, opts.BaselineTags)
 	testBaselineShort := shortSHA(opts.TestBaselineSHA, 7)
 	headShort := shortSHA(opts.BaselineHeadSHA, 7)
 
@@ -65,10 +65,10 @@ func Format(opts Options) string {
 
 	var metaParts []string
 	if testBaselineShort != "" {
-		metaParts = append(metaParts, fmt.Sprintf("Build baseline: `%s` (%s)", baselineShort, baselineSource))
+		metaParts = append(metaParts, fmt.Sprintf("Build baseline: %s (%s)", baselineLabel, baselineSource))
 		metaParts = append(metaParts, fmt.Sprintf("Test baseline: `%s` (%s)", testBaselineShort, testBaselineLabel))
 	} else {
-		metaParts = append(metaParts, fmt.Sprintf("Baseline: `%s` (%s)", baselineShort, baselineSource))
+		metaParts = append(metaParts, fmt.Sprintf("Baseline: %s (%s)", baselineLabel, baselineSource))
 	}
 	if headShort != "" {
 		metaParts = append(metaParts, fmt.Sprintf("Baseline head: `%s`", headShort))
@@ -319,6 +319,29 @@ func formatDecisionTableBlock(summaryLabel string, rows []previewRow, openByDefa
 	}
 	lines = append(lines, "", "</details>")
 	return lines
+}
+
+func resolveBaselineLabel(baselineSHA string, tags map[string]changedetector.TagMeta) string {
+	if baselineSHA != "" {
+		return inlineCode(shortSHA(baselineSHA, 7))
+	}
+	unique := map[string]struct{}{}
+	var single string
+	for _, meta := range tags {
+		if meta.CommitSHA == "" {
+			continue
+		}
+		unique[meta.CommitSHA] = struct{}{}
+		single = meta.CommitSHA
+	}
+	switch len(unique) {
+	case 0:
+		return "none"
+	case 1:
+		return inlineCode(shortSHA(single, 7))
+	default:
+		return "per-component"
+	}
 }
 
 func shortSHA(sha string, n int) string {

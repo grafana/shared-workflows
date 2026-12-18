@@ -19,6 +19,10 @@ inputs:
     description: "Single baseline commit SHA (mutually exclusive with previous-tags-source and tags-file)"
     required: false
     default: ""
+  test-base-sha:
+    description: "Optional separate baseline commit SHA for test detection (for example, pull request base SHA)"
+    required: false
+    default: ""
   target-ref:
     description: "Git ref to compare against"
     required: false
@@ -55,6 +59,30 @@ inputs:
     description: "Path to write full DetectionResult JSON"
     required: false
     default: ""
+  render-preview:
+    description: "Render markdown deployment preview comment and write it to step summary"
+    required: false
+    default: "false"
+  preview-output-file:
+    description: "Path to write rendered preview markdown (defaults to runner.temp/deployment-preview-comment.md)"
+    required: false
+    default: ""
+  preview-artifact-name:
+    description: "Optional artifact name to upload the rendered preview markdown when render-preview is true"
+    required: false
+    default: ""
+  preview-baseline-label:
+    description: "Human-readable label for the build baseline in the preview comment"
+    required: false
+    default: ""
+  preview-details-link:
+    description: "Optional markdown link to workflow logs shown in the preview header"
+    required: false
+    default: ""
+  post-preview-comment:
+    description: "Post or update the preview comment on same-repo pull requests (requires pull-requests: write)"
+    required: false
+    default: "false"
 
 outputs:
   changes_json:
@@ -65,7 +93,7 @@ outputs:
     value: ${{ steps.detect.outputs.build_changes_json }}
   test_changes_json:
     description: "Effective test changes as JSON object"
-    value: ${{ steps.detect.outputs.test_changes_json }}
+    value: ${{ steps.detect-tests.outputs.test_changes_json || steps.detect.outputs.test_changes_json }}
   deploy_changes_json:
     description: "Effective deploy changes as JSON object"
     value: ${{ steps.detect.outputs.deploy_changes_json }}
@@ -75,9 +103,27 @@ outputs:
   deployable_components_json:
     description: "List of deployable components as JSON array"
     value: ${{ steps.detect.outputs.deployable_components_json }}
+  any_build_changed:
+    description: "Whether any deployable component needs building (true/false)"
+    value: ${{ steps.detect.outputs.any_build_changed }}
+  any_test_changed:
+    description: "Whether any component needs testing (true/false)"
+    value: ${{ steps.detect-tests.outputs.any_test_changed || steps.detect.outputs.any_test_changed }}
+  changed_build_components_json:
+    description: "List of deployable components that need building as JSON array"
+    value: ${{ steps.detect.outputs.changed_build_components_json }}
+  changed_test_components_json:
+    description: "List of components that need testing as JSON array"
+    value: ${{ steps.detect-tests.outputs.changed_test_components_json || steps.detect.outputs.changed_test_components_json }}
   results_file:
     description: "Path to full DetectionResult JSON file"
     value: ${{ steps.detect.outputs.results_file }}
+  test_results_file:
+    description: "Path to test DetectionResult JSON file"
+    value: ${{ steps.detect-tests.outputs.results_file || steps.detect.outputs.results_file }}
+  preview_file:
+    description: "Path to rendered preview markdown file"
+    value: ${{ steps.render-preview.outputs.preview_file }}
   changed_components_bin:
     description: "Path to the compiled changed-components binary"
     value: ${{ runner.temp }}/changed-components
@@ -234,3 +280,124 @@ runs:
           args+=(--force-components "$FORCE_COMPONENTS")
         fi
         "$BIN_PATH" "${args[@]}"
+
+    - name: Detect test changes
+      id: detect-tests
+      if: inputs.test-base-sha != ''
+      shell: bash
+      env:
+        BIN_PATH: ${{ runner.temp }}/changed-components
+        CONFIG_FILE: ${{ inputs.config-file }}
+        TEST_BASE_SHA: ${{ inputs.test-base-sha }}
+        TARGET_REF: ${{ inputs.target-ref }}
+        EXCLUDES: ${{ inputs.excludes }}
+        TEST_EXCLUDES: ${{ inputs.test-excludes }}
+        FORCE_ALL: ${{ inputs.force-all == 'true' || inputs.force-rebuild-all == 'true' }}
+        FORCE_COMPONENTS: ${{ inputs.force-components }}
+        TEST_OUTPUT_FILE: ${{ runner.temp }}/test-detection-results.json
+      run: |
+        args=(detect --config "$CONFIG_FILE" --base-sha "$TEST_BASE_SHA" --target "$TARGET_REF" --output "$TEST_OUTPUT_FILE")
+        while IFS= read -r pattern; do
+          [ -n "$pattern" ] && args+=(--exclude "$pattern")
+        done <<< "$EXCLUDES"
+        while IFS= read -r pattern; do
+          [ -n "$pattern" ] && args+=(--test-exclude "$pattern")
+        done <<< "$TEST_EXCLUDES"
+        if [ "$FORCE_ALL" = "true" ]; then
+          args+=(--force-all)
+        fi
+        if [ -n "$FORCE_COMPONENTS" ]; then
+          args+=(--force-components "$FORCE_COMPONENTS")
+        fi
+        "$BIN_PATH" "${args[@]}"
+
+    - name: Render deployment preview
+      id: render-preview
+      if: inputs.render-preview == 'true'
+      shell: bash
+      env:
+        BIN_PATH: ${{ runner.temp }}/changed-components
+        RESULTS_FILE: ${{ steps.detect.outputs.results_file }}
+        TEST_BASE_SHA: ${{ inputs.test-base-sha }}
+        TEST_RESULTS_FILE: ${{ steps.detect-tests.outputs.results_file }}
+        PREVIOUS_TAGS_SOURCE: ${{ inputs.previous-tags-source }}
+        PREVIOUS_RUN_ID: ${{ steps.find-previous-run.outputs.run-id }}
+        TAGS_FILE: ${{ inputs.tags-file }}
+        BASE_SHA: ${{ inputs.base-sha }}
+        PREVIEW_OUTPUT_FILE: ${{ inputs.preview-output-file || format('{0}/deployment-preview-comment.md', runner.temp) }}
+        PREVIEW_BASELINE_LABEL: ${{ inputs.preview-baseline-label }}
+        PREVIEW_DETAILS_LINK: ${{ inputs.preview-details-link }}
+        SERVER_URL: ${{ github.server_url }}
+        REPOSITORY: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+      run: |
+        args=(format-preview --results "$RESULTS_FILE" --output "$PREVIEW_OUTPUT_FILE")
+        if [ -n "$TEST_BASE_SHA" ] && [ -n "$TEST_RESULTS_FILE" ]; then
+          args+=(--test-results "$TEST_RESULTS_FILE" --test-baseline-sha "$TEST_BASE_SHA")
+        fi
+        if [ -n "$BASE_SHA" ]; then
+          args+=(--baseline-sha "$BASE_SHA")
+        fi
+        tags_path=""
+        if [ -n "$TAGS_FILE" ] && [ -f "$TAGS_FILE" ]; then
+          tags_path="$TAGS_FILE"
+        elif [ -n "$PREVIOUS_TAGS_SOURCE" ] && [ -f "${RUNNER_TEMP}/component-change-detection-tags/component-tags.json" ]; then
+          tags_path="${RUNNER_TEMP}/component-change-detection-tags/component-tags.json"
+        fi
+        if [ -n "$tags_path" ]; then
+          args+=(--tags "$tags_path")
+        fi
+        baseline_label="$PREVIEW_BASELINE_LABEL"
+        if [ -z "$baseline_label" ]; then
+          if [ -n "$PREVIOUS_TAGS_SOURCE" ]; then
+            baseline_label="$PREVIOUS_TAGS_SOURCE"
+          elif [ -n "$BASE_SHA" ]; then
+            baseline_label="PR base"
+          else
+            baseline_label="baseline"
+          fi
+        fi
+        args+=(--baseline-source-label "$baseline_label")
+        if [ -n "$PREVIOUS_RUN_ID" ]; then
+          args+=(--baseline-source-url "${SERVER_URL}/${REPOSITORY}/actions/runs/${PREVIOUS_RUN_ID}")
+        fi
+        details_link="$PREVIEW_DETAILS_LINK"
+        if [ -z "$details_link" ]; then
+          details_link="[workflow run](${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID})"
+        fi
+        args+=(--details-link "$details_link")
+        "$BIN_PATH" "${args[@]}"
+        cat "$PREVIEW_OUTPUT_FILE" >> "$GITHUB_STEP_SUMMARY"
+        echo "preview_file=${PREVIEW_OUTPUT_FILE}" >> "$GITHUB_OUTPUT"
+
+    - name: Upload deployment preview artifact
+      if: inputs.render-preview == 'true' && inputs.preview-artifact-name != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.preview-artifact-name }}
+        path: ${{ steps.render-preview.outputs.preview_file }}
+        retention-days: 1
+
+    - name: Post deployment preview comment
+      if: >-
+        inputs.render-preview == 'true' &&
+        inputs.post-preview-comment == 'true' &&
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PREVIEW_FILE: ${{ steps.render-preview.outputs.preview_file }}
+      run: |
+        if [ ! -s "$PREVIEW_FILE" ]; then
+          exit 0
+        fi
+        COMMENT_ID="$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+          --jq '.[] | select(.body | contains("<!-- component-change-detection:preview -->")) | .id' | head -n 1)"
+        if [ -n "$COMMENT_ID" ]; then
+          gh api -X PATCH "repos/${REPO}/issues/comments/${COMMENT_ID}" -F "body=@${PREVIEW_FILE}" >/dev/null
+        else
+          gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" -F "body=@${PREVIEW_FILE}" >/dev/null
+        fi

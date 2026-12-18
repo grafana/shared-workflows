@@ -20,6 +20,20 @@ validate_json_env "TEST_CHANGES_JSON" "${TEST_CHANGES_JSON}"
 validate_json_env "DEPLOY_CHANGES_JSON" "${DEPLOY_CHANGES_JSON}"
 validate_json_env "COMPONENTS_JSON" "${COMPONENTS_JSON}"
 validate_json_env "DEPLOYABLE_COMPONENTS_JSON" "${DEPLOYABLE_COMPONENTS_JSON}"
+if [ -n "${CHANGED_BUILD_COMPONENTS_JSON:-}" ]; then
+  validate_json_env "CHANGED_BUILD_COMPONENTS_JSON" "${CHANGED_BUILD_COMPONENTS_JSON}"
+fi
+if [ -n "${CHANGED_TEST_COMPONENTS_JSON:-}" ]; then
+  validate_json_env "CHANGED_TEST_COMPONENTS_JSON" "${CHANGED_TEST_COMPONENTS_JSON}"
+fi
+if [ -n "${ANY_BUILD_CHANGED:-}" ] && [ "${ANY_BUILD_CHANGED}" != "true" ] && [ "${ANY_BUILD_CHANGED}" != "false" ]; then
+  echo "Error: ANY_BUILD_CHANGED must be true or false, got '${ANY_BUILD_CHANGED}'"
+  exit 1
+fi
+if [ -n "${ANY_TEST_CHANGED:-}" ] && [ "${ANY_TEST_CHANGED}" != "true" ] && [ "${ANY_TEST_CHANGED}" != "false" ]; then
+  echo "Error: ANY_TEST_CHANGED must be true or false, got '${ANY_TEST_CHANGED}'"
+  exit 1
+fi
 
 echo "Validating expected components are present..."
 for comp in detector cli action; do

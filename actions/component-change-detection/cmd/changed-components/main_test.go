@@ -71,6 +71,10 @@ components:
 		"deploy_changes_json=",
 		"components_json=",
 		"deployable_components_json=[\"api\"]",
+		"any_build_changed=true",
+		"any_test_changed=true",
+		"changed_build_components_json=[\"api\"]",
+		"changed_test_components_json=[\"api\",\"shared_libs\"]",
 		"results_file=" + resultsPath,
 	} {
 		if !strings.Contains(ghOut, key) {

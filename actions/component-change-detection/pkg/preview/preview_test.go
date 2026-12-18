@@ -101,3 +101,46 @@ func TestFormat_BuildAndTestBaselines(t *testing.T) {
 		t.Errorf("did not expect Mode column\nfull output:\n%s", markdown)
 	}
 }
+
+func TestFormat_InfersBaselineLabelFromTags(t *testing.T) {
+	res := &changedetector.DetectionResult{
+		ComponentOrder:       []string{"api", "worker"},
+		DeployableComponents: []string{"api", "worker"},
+		Components: map[string]changedetector.ComponentDecision{
+			"api":    {Deployable: true},
+			"worker": {Deployable: true},
+		},
+	}
+
+	single := Format(Options{
+		BuildResults: res,
+		BaselineTags: map[string]changedetector.TagMeta{
+			"api":    {CommitSHA: "aaaaaaa111111"},
+			"worker": {CommitSHA: "aaaaaaa111111"},
+		},
+		BaselineSourceLabel: "deploy-prod.yml",
+	})
+	if !strings.Contains(single, "Baseline: `aaaaaaa` (deploy-prod.yml)") {
+		t.Errorf("expected inferred single SHA, got:\n%s", single)
+	}
+
+	multi := Format(Options{
+		BuildResults: res,
+		BaselineTags: map[string]changedetector.TagMeta{
+			"api":    {CommitSHA: "aaaaaaa111111"},
+			"worker": {CommitSHA: "bbbbbbb222222"},
+		},
+		BaselineSourceLabel: "deploy-prod.yml",
+	})
+	if !strings.Contains(multi, "Baseline: per-component (deploy-prod.yml)") {
+		t.Errorf("expected per-component label, got:\n%s", multi)
+	}
+
+	none := Format(Options{
+		BuildResults:        res,
+		BaselineSourceLabel: "deploy-prod.yml",
+	})
+	if !strings.Contains(none, "Baseline: none (deploy-prod.yml)") {
+		t.Errorf("expected none label, got:\n%s", none)
+	}
+}
