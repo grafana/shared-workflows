@@ -24,6 +24,26 @@ permissions:
   contents: read
 
 jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run unit tests
+        run: node --test actions/download-branch-workflow-artifact/find-artifact-run.test.js
+
   # No successful run exists for a nonexistent workflow, so the action should
   # report found=false with an empty run-id. Fully hermetic (read-only).
   test-no-runs-found:
@@ -67,8 +87,8 @@ jobs:
           echo "PASS: nonexistent workflow -> found=false, run-id empty"
 
   # An existing workflow with successful runs, but a missing artifact name:
-  # the download step fails and the action reports found=false gracefully.
-  # Asserting only found=false keeps this robust regardless of run history.
+  # the lookup finds no matching artifact, returns an empty run-id, and skips
+  # the download step so the action reports found=false gracefully.
   test-missing-artifact:
     runs-on: ubuntu-latest
 
@@ -104,4 +124,8 @@ jobs:
             echo "FAIL: expected found=false for a missing artifact, got '${FOUND}'"
             exit 1
           fi
-          echo "PASS: existing workflow + missing artifact -> found=false (graceful)"
+          if [ -n "${RUN_ID}" ]; then
+            echo "FAIL: expected an empty run-id for a missing artifact, got '${RUN_ID}'"
+            exit 1
+          fi
+          echo "PASS: existing workflow + missing artifact -> found=false, run-id empty (graceful)"

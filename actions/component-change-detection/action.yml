@@ -42,33 +42,33 @@ runs:
       run: ${{ github.action_path }}/scripts/extract-components.sh
 
     # Download previous component tags from the source workflow
-    - name: Find last successful workflow run
+    - name: Find last successful workflow run with artifact
       id: find-previous-run
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
+        ACTION_PATH: ${{ github.action_path }}
         INPUT_WORKFLOW: ${{ inputs.previous-tags-source }}
+        INPUT_BRANCH: main
+        ARTIFACT_NAME: component-tags
       with:
+        # ACTION_PATH, not GITHUB_ACTION_PATH: inside a `uses:` step the latter points
+        # at github-script's own directory rather than this action's.
         script: |
-          try {
-            const { data: { workflow_runs } } = await github.rest.actions.listWorkflowRuns({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              workflow_id: process.env.INPUT_WORKFLOW,
-              branch: 'main',
-              status: 'success',
-              per_page: 1
-            });
-            if (workflow_runs.length > 0) {
-              core.setOutput('run-id', workflow_runs[0].id);
-              console.log(`Found last successful run: ${workflow_runs[0].id}`);
-            } else {
-              core.setOutput('run-id', '');
-              console.log('No successful workflow runs found');
-            }
-          } catch (error) {
-            core.setOutput('run-id', '');
-            console.log(`Failed to query workflow runs: ${error.message}`);
-          }
+          const path = require("node:path");
+          const { findArtifactRun } = require(
+            path.resolve(
+              process.env.ACTION_PATH,
+              "../download-branch-workflow-artifact/find-artifact-run.js",
+            ),
+          );
+          await findArtifactRun({
+            github,
+            context,
+            core,
+            workflow: process.env.INPUT_WORKFLOW,
+            branch: process.env.INPUT_BRANCH,
+            artifactName: process.env.ARTIFACT_NAME,
+          });
 
     - name: Download previous component tags
       if: steps.find-previous-run.outputs.run-id != ''

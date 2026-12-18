@@ -2,7 +2,7 @@
 
 Downloads an artifact from the last successful run of a workflow on a specific branch. This is useful for retrieving build state from previous deployments (e.g., component tags, digests) without relying on third-party actions.
 
-Uses only first-party GitHub actions (`actions/github-script` and `actions/download-artifact`) to query for the most recent successful workflow run and download the specified artifact.
+Uses only first-party GitHub actions (`actions/github-script` and `actions/download-artifact`). It lists the last 20 successful runs of the given workflow on the target branch, filters out fork runs, sorts them newest-first, walks them until it finds an unexpired artifact with the requested name, and downloads it from that run.
 
 ## Inputs
 
