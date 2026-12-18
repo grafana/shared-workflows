@@ -87,8 +87,8 @@ jobs:
           echo "PASS: nonexistent workflow -> found=false, run-id empty"
 
   # An existing workflow with successful runs, but a missing artifact name:
-  # the download step fails and the action reports found=false gracefully.
-  # Asserting only found=false keeps this robust regardless of run history.
+  # the lookup finds no matching artifact, returns an empty run-id, and skips
+  # the download step so the action reports found=false gracefully.
   test-missing-artifact:
     runs-on: ubuntu-latest
 
@@ -124,4 +124,8 @@ jobs:
             echo "FAIL: expected found=false for a missing artifact, got '${FOUND}'"
             exit 1
           fi
-          echo "PASS: existing workflow + missing artifact -> found=false (graceful)"
+          if [ -n "${RUN_ID}" ]; then
+            echo "FAIL: expected an empty run-id for a missing artifact, got '${RUN_ID}'"
+            exit 1
+          fi
+          echo "PASS: existing workflow + missing artifact -> found=false, run-id empty (graceful)"
