@@ -8,7 +8,6 @@ type ComponentConfig struct {
 	TestPaths        []string `yaml:"test_paths,omitempty" json:"test_paths"`
 	TestExcludes     []string `yaml:"test_excludes,omitempty" json:"test_excludes"`
 	TestDependencies []string `yaml:"test_dependencies,omitempty" json:"test_dependencies"`
-	DryRun           bool     `yaml:"dry_run,omitempty" json:"dry_run"`
 	Deployable       *bool    `yaml:"deployable,omitempty" json:"deployable,omitempty"`
 }
 
@@ -74,20 +73,11 @@ type ComponentReasons struct {
 	Test  ScopeReason `json:"test"`
 }
 
-// DetectedFlags holds raw detection outcomes before dry_run or force overrides.
-type DetectedFlags struct {
-	Build  bool `json:"build"`
-	Test   bool `json:"test"`
-	Deploy bool `json:"deploy"`
-}
-
-// ComponentDecision holds the effective and raw decisions for one component.
+// ComponentDecision holds the build, test, and deploy decisions for one component.
 type ComponentDecision struct {
 	Build          bool             `json:"build"`
 	Test           bool             `json:"test"`
 	Deploy         bool             `json:"deploy"`
-	Detected       DetectedFlags    `json:"detected"`
-	DryRun         bool             `json:"dry_run"`
 	Deployable     bool             `json:"deployable"`
 	BaselineSHA    string           `json:"baseline_sha,omitempty"`
 	BaselineDigest string           `json:"baseline_digest,omitempty"`

@@ -33,7 +33,6 @@ type Options struct {
 type previewRow struct {
 	component string
 	decision  string
-	mode      string
 	reason    string
 }
 
@@ -85,13 +84,11 @@ func Format(opts Options) string {
 			if !ok {
 				continue
 			}
-			mode := resolveMode(decision.DryRun)
 			reasonText := formatScopeReason(decision, "build")
-			if decision.Detected.Build {
+			if decision.Build {
 				buildRows = append(buildRows, previewRow{
 					component: comp,
 					decision:  "Build",
-					mode:      mode,
 					reason:    reasonText,
 				})
 				continue
@@ -108,7 +105,6 @@ func Format(opts Options) string {
 			skipBuildRows = append(skipBuildRows, previewRow{
 				component: comp,
 				decision:  decisionLabel,
-				mode:      mode,
 				reason:    reasonText,
 			})
 		}
@@ -126,20 +122,17 @@ func Format(opts Options) string {
 			if !ok {
 				continue
 			}
-			mode := resolveMode(decision.DryRun)
 			reasonText := formatScopeReason(decision, "test")
-			if decision.Detected.Test {
+			if decision.Test {
 				runTestRows = append(runTestRows, previewRow{
 					component: comp,
 					decision:  "Run tests",
-					mode:      mode,
 					reason:    reasonText,
 				})
 			} else {
 				skipTestRows = append(skipTestRows, previewRow{
 					component: comp,
 					decision:  "Skip tests",
-					mode:      mode,
 					reason:    reasonText,
 				})
 			}
@@ -153,8 +146,6 @@ func Format(opts Options) string {
 		testHeading = fmt.Sprintf("### Test decisions (vs %s)", testBaselineLabel)
 	}
 
-	showMode := hasAnyDryRun(opts.BuildResults) || hasAnyDryRun(testSource)
-
 	lines := []string{
 		marker,
 		"## " + title,
@@ -164,13 +155,13 @@ func Format(opts Options) string {
 		buildHeading,
 		"",
 	}
-	lines = append(lines, formatDecisionTableBlock("Build", buildRows, true, showMode)...)
+	lines = append(lines, formatDecisionTableBlock("Build", buildRows, true)...)
 	lines = append(lines, "")
-	lines = append(lines, formatDecisionTableBlock("Skip and reuse baseline digest", skipBuildRows, false, showMode)...)
+	lines = append(lines, formatDecisionTableBlock("Skip and reuse baseline digest", skipBuildRows, false)...)
 	lines = append(lines, "", testHeading, "")
-	lines = append(lines, formatDecisionTableBlock("Run tests", runTestRows, true, showMode)...)
+	lines = append(lines, formatDecisionTableBlock("Run tests", runTestRows, true)...)
 	lines = append(lines, "")
-	lines = append(lines, formatDecisionTableBlock("Skip tests", skipTestRows, false, showMode)...)
+	lines = append(lines, formatDecisionTableBlock("Skip tests", skipTestRows, false)...)
 
 	fullMarkdown := strings.Join(lines, "\n")
 	if len(fullMarkdown) <= maxCommentLength {
@@ -181,7 +172,7 @@ func Format(opts Options) string {
 
 func formatScopeReason(decision changedetector.ComponentDecision, phase string) string {
 	if phase == "build" {
-		if !decision.Detected.Build {
+		if !decision.Build {
 			return "No matching build changes"
 		}
 		if text := formatTriggerParts(decision.Reasons.Build); text != "" {
@@ -190,10 +181,10 @@ func formatScopeReason(decision changedetector.ComponentDecision, phase string) 
 		return "Changed"
 	}
 
-	if !decision.Detected.Test {
+	if !decision.Test {
 		return "No matching test changes"
 	}
-	if decision.Detected.Build {
+	if decision.Build {
 		if buildDetails := formatTriggerParts(decision.Reasons.Build); buildDetails != "" {
 			return fmt.Sprintf("Build changed (%s)", buildDetails)
 		}
@@ -267,13 +258,6 @@ func formatTriggerParts(scope changedetector.ScopeReason) string {
 	return scope.Reason
 }
 
-func resolveMode(dryRun bool) string {
-	if dryRun {
-		return "Dry-Run (still running)"
-	}
-	return "Active"
-}
-
 func formatShortDigest(digest string) string {
 	if digest == "" || digest == "preview" || digest == "baseline" {
 		return ""
@@ -305,19 +289,7 @@ func inlineCode(value string) string {
 	return fmt.Sprintf("`%s`", value)
 }
 
-func hasAnyDryRun(results *changedetector.DetectionResult) bool {
-	if results == nil {
-		return false
-	}
-	for _, decision := range results.Components {
-		if decision.DryRun {
-			return true
-		}
-	}
-	return false
-}
-
-func formatDecisionTableBlock(summaryLabel string, rows []previewRow, openByDefault, showMode bool) []string {
+func formatDecisionTableBlock(summaryLabel string, rows []previewRow, openByDefault bool) []string {
 	count := len(rows)
 	openAttr := ""
 	if openByDefault && count > 0 {
@@ -331,38 +303,19 @@ func formatDecisionTableBlock(summaryLabel string, rows []previewRow, openByDefa
 	if count == 0 {
 		return []string{header, "", "None", "", "</details>"}
 	}
-	var lines []string
-	if showMode {
-		lines = []string{
-			header,
-			"",
-			"| Component | Decision | Mode | Reason |",
-			"| :--- | :--- | :--- | :--- |",
-		}
-		for _, row := range rows {
-			lines = append(lines, fmt.Sprintf(
-				"| %s | %s | %s | %s |",
-				escapeMarkdownTableCell(inlineCode(row.component)),
-				escapeMarkdownTableCell(row.decision),
-				escapeMarkdownTableCell(row.mode),
-				escapeMarkdownTableCell(row.reason),
-			))
-		}
-	} else {
-		lines = []string{
-			header,
-			"",
-			"| Component | Decision | Reason |",
-			"| :--- | :--- | :--- |",
-		}
-		for _, row := range rows {
-			lines = append(lines, fmt.Sprintf(
-				"| %s | %s | %s |",
-				escapeMarkdownTableCell(inlineCode(row.component)),
-				escapeMarkdownTableCell(row.decision),
-				escapeMarkdownTableCell(row.reason),
-			))
-		}
+	lines := []string{
+		header,
+		"",
+		"| Component | Decision | Reason |",
+		"| :--- | :--- | :--- |",
+	}
+	for _, row := range rows {
+		lines = append(lines, fmt.Sprintf(
+			"| %s | %s | %s |",
+			escapeMarkdownTableCell(inlineCode(row.component)),
+			escapeMarkdownTableCell(row.decision),
+			escapeMarkdownTableCell(row.reason),
+		))
 	}
 	lines = append(lines, "", "</details>")
 	return lines

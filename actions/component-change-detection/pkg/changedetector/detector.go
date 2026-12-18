@@ -83,7 +83,7 @@ type componentEvalState struct {
 	rawTestChanged  bool
 }
 
-// Detect runs single-pass path matching, external override merging, dependency propagation, and dry_run evaluation.
+// Detect runs single-pass path matching, external override merging, and dependency propagation.
 func (d *Detector) Detect() (*DetectionResult, error) {
 	if err := ValidateNoCycles(d.config); err != nil {
 		return nil, fmt.Errorf("error validating dependency graph: %w", err)
@@ -216,11 +216,11 @@ func (d *Detector) buildDetectionResult(
 			deployable = append(deployable, name)
 		}
 
-		var rawBuild, rawTest, effectiveBuild, effectiveTest, effectiveDeploy bool
+		var effectiveBuild, effectiveTest, effectiveDeploy bool
 		var compReasons ComponentReasons
 		if d.opts.FailOpenReason != "" {
-			rawBuild, effectiveBuild = hasBuild, hasBuild
-			rawTest, effectiveTest = true, true
+			effectiveBuild = hasBuild
+			effectiveTest = true
 			effectiveDeploy = isDeployable && hasBuild
 			buildReason := reasonUnchanged
 			if hasBuild {
@@ -233,24 +233,19 @@ func (d *Detector) buildDetectionResult(
 		} else {
 			state := states[name]
 			forced := d.opts.ForceAll || forcedSet[name]
-			rawBuild = hasBuild && state.rawBuildChanged
-			rawTest = state.rawTestChanged
-			effectiveBuild = hasBuild && (rawBuild || comp.DryRun || forced)
-			effectiveTest = rawTest || comp.DryRun || forced
-			// Deploy ignores dry_run so existing selective production deploys stay selective during CI dry-run rollout.
+			rawBuild := hasBuild && state.rawBuildChanged
+			rawTest := state.rawTestChanged
+			effectiveBuild = hasBuild && (rawBuild || forced)
+			effectiveTest = rawTest || forced
 			effectiveDeploy = isDeployable && (rawBuild || forced)
 			compReasons = d.buildComponentReasons(comp, state, states, externalSource, forced, rawBuild, rawTest)
 		}
-
-		rawDeploy := isDeployable && rawBuild
 
 		meta := d.tagMeta[name]
 		decisions[name] = ComponentDecision{
 			Build:          effectiveBuild,
 			Test:           effectiveTest,
 			Deploy:         effectiveDeploy,
-			Detected:       DetectedFlags{Build: rawBuild, Test: rawTest, Deploy: rawDeploy},
-			DryRun:         comp.DryRun,
 			Deployable:     isDeployable,
 			BaselineSHA:    meta.CommitSHA,
 			BaselineDigest: meta.Digest,

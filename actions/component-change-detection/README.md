@@ -126,7 +126,6 @@ components:
 - `excludes` / `test_excludes`: per-component build and test exclusions.
 - `dependencies` / `test_dependencies`: upstream components whose changes propagate to builds or tests.
 - `deployable`: defaults to `true` when `paths` is non-empty and `false` when `paths` is empty. Set `deployable: false` for components that build a non-deployable image.
-- `dry_run`: defaults to `false`. When `true`, `build_changes_json` and `test_changes_json` stay `true` while raw detected flags are reported in `results_file`. `deploy_changes_json` ignores `dry_run` so selective production deployments remain selective during CI dry-run rollouts.
 
 ## Baseline Modes
 

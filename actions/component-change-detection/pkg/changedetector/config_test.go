@@ -17,7 +17,6 @@ components:
     paths:
       - 'migrations/**'
   api:
-    dry_run: true
     paths:
       - 'api/**'
     test_paths:
@@ -44,9 +43,6 @@ components:
 	}
 	if !cfg.Components["migrator"].IsDeployable() {
 		t.Error("expected migrator to default to deployable=true")
-	}
-	if !cfg.Components["api"].DryRun {
-		t.Error("expected api dry_run=true")
 	}
 	if cfg.Components["smoke_tests"].IsDeployable() {
 		t.Error("expected smoke_tests deployable=false")

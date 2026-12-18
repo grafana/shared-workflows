@@ -16,8 +16,6 @@ func TestFormat_BuildAndTestBaselines(t *testing.T) {
 				Build:          true,
 				Test:           true,
 				Deploy:         true,
-				Detected:       changedetector.DetectedFlags{Build: true, Test: true, Deploy: true},
-				DryRun:         false,
 				Deployable:     true,
 				BaselineDigest: "preview",
 				Reasons: changedetector.ComponentReasons{
@@ -27,11 +25,9 @@ func TestFormat_BuildAndTestBaselines(t *testing.T) {
 				},
 			},
 			"portal": {
-				Build:          true,
-				Test:           true,
-				Deploy:         true,
-				Detected:       changedetector.DetectedFlags{Build: false, Test: false, Deploy: false},
-				DryRun:         true,
+				Build:          false,
+				Test:           false,
+				Deploy:         false,
 				Deployable:     true,
 				BaselineDigest: "preview",
 			},
@@ -39,8 +35,6 @@ func TestFormat_BuildAndTestBaselines(t *testing.T) {
 				Build:      false,
 				Test:       false,
 				Deploy:     false,
-				Detected:   changedetector.DetectedFlags{},
-				DryRun:     false,
 				Deployable: false,
 			},
 		},
@@ -51,10 +45,8 @@ func TestFormat_BuildAndTestBaselines(t *testing.T) {
 		DeployableComponents: []string{"api", "portal"},
 		Components: map[string]changedetector.ComponentDecision{
 			"api": {
-				Build:    false,
-				Test:     true,
-				Detected: changedetector.DetectedFlags{Test: true},
-				DryRun:   false,
+				Build: false,
+				Test:  true,
 				Reasons: changedetector.ComponentReasons{
 					Test: changedetector.ScopeReason{
 						External:       []string{"+zod@npm:4.0.0"},
@@ -64,16 +56,12 @@ func TestFormat_BuildAndTestBaselines(t *testing.T) {
 				},
 			},
 			"portal": {
-				Build:    false,
-				Test:     false,
-				Detected: changedetector.DetectedFlags{},
-				DryRun:   true,
+				Build: false,
+				Test:  false,
 			},
 			"shared_libs": {
-				Build:    false,
-				Test:     false,
-				Detected: changedetector.DetectedFlags{},
-				DryRun:   false,
+				Build: false,
+				Test:  false,
 			},
 		},
 	}
@@ -98,10 +86,9 @@ func TestFormat_BuildAndTestBaselines(t *testing.T) {
 		"Build baseline: `1111111` ([deploy-prod run 42](https://example.test/runs/42))",
 		"Test baseline: `5555555` (PR base)",
 		"Baseline head: `3333333`",
-		"| Component | Decision | Mode | Reason |",
+		"| Component | Decision | Reason |",
 		"`packages/api/main.ts` (`1234567`)",
 		"Skip and reuse baseline digest (`sha256:0123456789ab`)",
-		"Dry-Run (still running)",
 		"yarn.lock: `+zod@npm:4.0.0`",
 		"<details open><summary>Run tests (1 component)</summary>",
 		"<details><summary>Skip tests (2 components)</summary>",
@@ -110,39 +97,7 @@ func TestFormat_BuildAndTestBaselines(t *testing.T) {
 			t.Errorf("expected markdown to contain %q\nfull output:\n%s", expected, markdown)
 		}
 	}
-}
-
-func TestFormat_OmitsModeColumnWhenNoDryRun(t *testing.T) {
-	results := &changedetector.DetectionResult{
-		ComponentOrder:       []string{"api", "portal"},
-		DeployableComponents: []string{"api", "portal"},
-		Components: map[string]changedetector.ComponentDecision{
-			"api": {
-				Build:      true,
-				Test:       true,
-				Deploy:     true,
-				Detected:   changedetector.DetectedFlags{Build: true, Test: true, Deploy: true},
-				Deployable: true,
-			},
-			"portal": {
-				Build:      false,
-				Test:       false,
-				Deploy:     false,
-				Detected:   changedetector.DetectedFlags{},
-				Deployable: true,
-			},
-		},
-	}
-
-	markdown := Format(Options{
-		BuildResults: results,
-		BaselineSHA:  "1111111222222",
-	})
-
-	if !strings.Contains(markdown, "| Component | Decision | Reason |") {
-		t.Errorf("expected 3-column table without Mode when no component has DryRun\nfull output:\n%s", markdown)
-	}
 	if strings.Contains(markdown, "| Mode |") {
-		t.Errorf("did not expect Mode column when no component has DryRun\nfull output:\n%s", markdown)
+		t.Errorf("did not expect Mode column\nfull output:\n%s", markdown)
 	}
 }

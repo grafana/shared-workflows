@@ -126,7 +126,6 @@ func TestRunFormatPreview(t *testing.T) {
 				Test:       true,
 				Deploy:     true,
 				Deployable: true,
-				Detected:   changedetector.DetectedFlags{Build: true, Test: true},
 				Reasons: changedetector.ComponentReasons{
 					Build: changedetector.ScopeReason{
 						Reason: "matched_files",

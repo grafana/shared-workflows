@@ -33,7 +33,7 @@ func (c *countingGitOps) NewestCommit(refs []string) (string, error) {
 	return c.inner.NewestCommit(refs)
 }
 
-func TestDetector_BuildTestDeployAndDryRun(t *testing.T) {
+func TestDetector_BuildTestAndDeploy(t *testing.T) {
 	cfg := &Config{
 		ComponentOrder:     []string{"migrator", "api", "portal", "smoke_tests", "shared_libs"},
 		GlobalExcludes:     []string{"**/*.spec.ts", "docs/**"},
@@ -49,7 +49,6 @@ func TestDetector_BuildTestDeployAndDryRun(t *testing.T) {
 				TestDependencies: []string{"migrator"},
 			},
 			"portal": {
-				DryRun:    true,
 				Paths:     []string{"portal/**"},
 				TestPaths: []string{"e2e/portal/**"},
 			},
@@ -96,18 +95,18 @@ func TestDetector_BuildTestDeployAndDryRun(t *testing.T) {
 	}
 
 	mig := res.Components["migrator"]
-	if !mig.Build || !mig.Test || !mig.Deploy || !mig.Detected.Build {
+	if !mig.Build || !mig.Test || !mig.Deploy {
 		t.Errorf("expected migrator build/test/deploy=true, got %+v", mig)
 	}
 
 	api := res.Components["api"]
-	if api.Build || api.Deploy || !api.Test || api.Detected.Build || !api.Detected.Test {
+	if api.Build || api.Deploy || !api.Test {
 		t.Errorf("expected api build=false deploy=false test=true (via test_dependencies), got %+v", api)
 	}
 
 	portal := res.Components["portal"]
-	if !portal.Build || !portal.Test || portal.Deploy || portal.Detected.Build || portal.Detected.Test {
-		t.Errorf("expected portal build/test=true via dry_run, deploy=false, detected=false, got %+v", portal)
+	if portal.Build || portal.Test || portal.Deploy {
+		t.Errorf("expected portal unchanged, got %+v", portal)
 	}
 
 	smoke := res.Components["smoke_tests"]

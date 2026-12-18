@@ -50,7 +50,9 @@ jobs:
 
       - name: Run Go unit and integration tests
         working-directory: actions/component-change-detection
-        run: go test -race -v ./...
+        run: |
+          go test -race -v ./...
+          go test -tags=integration -race -v ./pkg/changedetector
 
   test:
     runs-on: ubuntu-latest
