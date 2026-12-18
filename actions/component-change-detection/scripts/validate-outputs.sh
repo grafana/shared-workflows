@@ -4,34 +4,37 @@ set -euo pipefail
 
 # Validate component change detection outputs
 
-# Validate outputs are not empty and are valid JSON
-echo "Validating CHANGES_JSON..."
-echo "${CHANGES_JSON}" | jq . || {
-  echo "Error: CHANGES_JSON is not valid JSON"
-  exit 1
+validate_json_env() {
+  local name="$1"
+  local value="$2"
+  echo "Validating ${name}..."
+  echo "${value}" | jq . >/dev/null || {
+    echo "Error: ${name} is not valid JSON"
+    exit 1
+  }
 }
 
-echo "Validating COMPONENTS_JSON..."
-echo "${COMPONENTS_JSON}" | jq . || {
-  echo "Error: COMPONENTS_JSON is not valid JSON"
-  exit 1
-}
+validate_json_env "CHANGES_JSON" "${CHANGES_JSON}"
+validate_json_env "BUILD_CHANGES_JSON" "${BUILD_CHANGES_JSON}"
+validate_json_env "TEST_CHANGES_JSON" "${TEST_CHANGES_JSON}"
+validate_json_env "DEPLOY_CHANGES_JSON" "${DEPLOY_CHANGES_JSON}"
+validate_json_env "COMPONENTS_JSON" "${COMPONENTS_JSON}"
+validate_json_env "DEPLOYABLE_COMPONENTS_JSON" "${DEPLOYABLE_COMPONENTS_JSON}"
 
-# Validate we have expected components
 echo "Validating expected components are present..."
-echo "${COMPONENTS_JSON}" | jq -e '. | index("detector")' || {
-  echo "Error: Expected component 'detector' not found in COMPONENTS_JSON"
-  exit 1
-}
+for comp in detector cli action; do
+  echo "${COMPONENTS_JSON}" | jq -e --arg comp "$comp" 'index($comp) != null' >/dev/null || {
+    echo "Error: Expected component '${comp}' not found in COMPONENTS_JSON"
+    exit 1
+  }
+done
 
-echo "${COMPONENTS_JSON}" | jq -e '. | index("cli")' || {
-  echo "Error: Expected component 'cli' not found in COMPONENTS_JSON"
-  exit 1
-}
-
-echo "${COMPONENTS_JSON}" | jq -e '. | index("action")' || {
-  echo "Error: Expected component 'action' not found in COMPONENTS_JSON"
-  exit 1
-}
+if [ -n "${RESULTS_FILE:-}" ]; then
+  echo "Validating RESULTS_FILE (${RESULTS_FILE})..."
+  jq -e '.components | length > 0' "${RESULTS_FILE}" >/dev/null || {
+    echo "Error: RESULTS_FILE is missing or invalid"
+    exit 1
+  }
+fi
 
 echo "All validations passed!"

@@ -1,451 +1,117 @@
 package changedetector
 
 import (
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-func TestLoadConfig(t *testing.T) {
-	tests := []struct {
-		name    string
-		yaml    string
-		wantErr bool
-		errMsg  string
-	}{
-		{
-			name: "valid config",
-			yaml: `
-components:
-  migrator:
-    paths:
-      - "migrations/**"
-    excludes: []
-    dependencies: []
-`,
-			wantErr: false,
-		},
-		{
-			name: "valid config with global excludes",
-			yaml: `
+func TestParseConfig_ValidAndDefaults(t *testing.T) {
+	raw := `
 global_excludes:
-  - "**/*_test.go"
-  - "docs/**"
-
+  - 'docs/**'
+global_test_excludes:
+  - '**/*.md'
 components:
   migrator:
     paths:
-      - "migrations/**"
-    dependencies: []
-`,
-			wantErr: false,
-		},
-		{
-			name: "empty config",
-			yaml: `
-components: {}
-`,
-			wantErr: true,
-			errMsg:  "at least one component",
-		},
-		{
-			name: "undefined dependency",
-			yaml: `
-components:
-  apiserver:
+      - 'migrations/**'
+  api:
+    dry_run: true
     paths:
-      - "api/**"
-    dependencies:
-      - "nonexistent"
-`,
-			wantErr: true,
-			errMsg:  "undefined component",
-		},
-		{
-			name: "component with no paths",
-			yaml: `
-components:
-  apiserver:
+      - 'api/**'
+    test_paths:
+      - 'api/test/**'
+    test_dependencies:
+      - 'migrator'
+  smoke_tests:
+    deployable: false
+    paths:
+      - 'smoke/**'
+  shared_libs:
     paths: []
-    dependencies: []
-`,
-			wantErr: true,
-			errMsg:  "at least one path",
-		},
-		{
-			name: "invalid YAML syntax",
-			yaml: `
-components:
-  apiserver:
-    paths: [
-      - invalid yaml here
-`,
-			wantErr: true,
-			errMsg:  "parsing YAML",
-		},
-		{
-			name:    "malformed YAML",
-			yaml:    `{{{not valid yaml}}}`,
-			wantErr: true,
-			errMsg:  "parsing YAML",
-		},
+    test_paths:
+      - 'libs/**'
+`
+	cfg, err := ParseConfig([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseConfig failed: %v", err)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Create temp file
-			tmpDir := t.TempDir()
-			configPath := filepath.Join(tmpDir, "config.yaml")
-
-			if err := os.WriteFile(configPath, []byte(tt.yaml), 0644); err != nil {
-				t.Fatalf("Failed to write temp config: %v", err)
-			}
-
-			_, err := LoadConfig(configPath)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("LoadConfig() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if tt.wantErr && !strings.Contains(err.Error(), tt.errMsg) {
-				t.Errorf("LoadConfig() error = %v, want error containing %q", err, tt.errMsg)
-			}
-		})
+	wantOrder := []string{"migrator", "api", "smoke_tests", "shared_libs"}
+	if !slices.Equal(cfg.ComponentOrder, wantOrder) {
+		t.Fatalf("ComponentOrder = %v, want %v", cfg.ComponentOrder, wantOrder)
+	}
+	if !cfg.Components["migrator"].IsDeployable() {
+		t.Error("expected migrator to default to deployable=true")
+	}
+	if !cfg.Components["api"].DryRun {
+		t.Error("expected api dry_run=true")
+	}
+	if cfg.Components["smoke_tests"].IsDeployable() {
+		t.Error("expected smoke_tests deployable=false")
+	}
+	if cfg.Components["shared_libs"].IsDeployable() {
+		t.Error("expected shared_libs with paths:[] to default to deployable=false")
 	}
 }
 
-func TestLoadConfig_FileNotFound(t *testing.T) {
-	_, err := LoadConfig("/nonexistent/path/to/config.yaml")
-	if err == nil {
-		t.Error("LoadConfig() should return error for nonexistent file")
-	}
-	if !strings.Contains(err.Error(), "error reading config file") {
-		t.Errorf("LoadConfig() error should mention file read failure, got: %v", err)
-	}
-}
-
-func TestLoadConfig_InvalidGlobPatterns(t *testing.T) {
+func TestParseConfig_Errors(t *testing.T) {
 	tests := []struct {
 		name    string
 		yaml    string
-		wantErr bool
-		errMsg  string
+		wantErr string
 	}{
 		{
-			name: "invalid path pattern",
-			yaml: `
-components:
-  test:
-    paths:
-      - "[invalid"
-    dependencies: []
-`,
-			wantErr: true,
-			errMsg:  "invalid path pattern",
+			name:    "unknown top-level field",
+			yaml:    "extra: []\ncomponents:\n  a:\n    paths: ['a/**']\n",
+			wantErr: "not found",
 		},
 		{
-			name: "invalid exclude pattern",
-			yaml: `
-components:
-  test:
-    paths:
-      - "pkg/**"
-    excludes:
-      - "[invalid"
-    dependencies: []
-`,
-			wantErr: true,
-			errMsg:  "invalid exclude pattern",
+			name:    "unknown component field",
+			yaml:    "components:\n  a:\n    paths: ['a/**']\n    bogus: true\n",
+			wantErr: "not found",
 		},
 		{
-			name: "invalid global exclude pattern",
-			yaml: `
-global_excludes:
-  - "[invalid"
-
-components:
-  test:
-    paths:
-      - "pkg/**"
-    dependencies: []
-`,
-			wantErr: true,
-			errMsg:  "global_excludes has invalid pattern",
+			name:    "duplicate component",
+			yaml:    "components:\n  a:\n    paths: ['a/**']\n  a:\n    paths: ['b/**']\n",
+			wantErr: "duplicate component",
+		},
+		{
+			name:    "empty paths and test_paths",
+			yaml:    "components:\n  a:\n    paths: []\n",
+			wantErr: "at least one entry",
+		},
+		{
+			name:    "deployable true without paths",
+			yaml:    "components:\n  a:\n    deployable: true\n    paths: []\n    test_paths: ['t/**']\n",
+			wantErr: "deployable=true without paths",
+		},
+		{
+			name:    "undefined dependency",
+			yaml:    "components:\n  a:\n    paths: ['a/**']\n    dependencies: ['missing']\n",
+			wantErr: "undefined component",
+		},
+		{
+			name:    "undefined test dependency",
+			yaml:    "components:\n  a:\n    paths: ['a/**']\n    test_dependencies: ['missing']\n",
+			wantErr: "undefined component",
+		},
+		{
+			name:    "self dependency",
+			yaml:    "components:\n  a:\n    paths: ['a/**']\n    dependencies: ['a']\n",
+			wantErr: "circular dependency",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			configPath := filepath.Join(tmpDir, "config.yaml")
-
-			if err := os.WriteFile(configPath, []byte(tt.yaml), 0644); err != nil {
-				t.Fatalf("Failed to write temp config: %v", err)
+			_, err := ParseConfig([]byte(tt.yaml))
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tt.wantErr)
 			}
-
-			_, err := LoadConfig(configPath)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("LoadConfig() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if tt.wantErr && !strings.Contains(err.Error(), tt.errMsg) {
-				t.Errorf("LoadConfig() error = %v, want error containing %q", err, tt.errMsg)
-			}
-		})
-	}
-}
-
-func TestGlobalExcludes_Integration(t *testing.T) {
-	config := &Config{
-		GlobalExcludes: []string{"**/*_test.go", "docs/**"},
-		Components: map[string]ComponentConfig{
-			"app": {
-				Paths:    []string{"pkg/**"},
-				Excludes: []string{"pkg/vendor/**"}, // Component-specific
-			},
-		},
-	}
-
-	tags := Tags{"app": "HEAD"}
-	detector := &Detector{
-		config: config,
-		git: &MockGitOps{
-			ExistingRefs: map[string]bool{
-				"HEAD": true,
-			},
-			CommitsBetween: map[string]map[string][]string{
-				"HEAD": {
-					"HEAD": []string{"commit1"},
-				},
-			},
-			FilesInCommit: map[string][]string{
-				"commit1": {
-					"pkg/app/main.go",      // Should match
-					"pkg/app/main_test.go", // Excluded by global
-					"docs/README.md",       // Excluded by global
-					"pkg/vendor/lib.go",    // Excluded by component
-				},
-			},
-		},
-		tags:   tags,
-		target: "HEAD",
-	}
-
-	changes, err := detector.DetectChanges()
-	if err != nil {
-		t.Fatalf("DetectChanges() error = %v", err)
-	}
-
-	// Only pkg/app/main.go should match (others excluded)
-	if !changes["app"] {
-		t.Error("Expected 'app' to be changed (pkg/app/main.go matches)")
-	}
-}
-
-func TestGlobalExcludes(t *testing.T) {
-	tests := []struct {
-		name        string
-		config      *Config
-		tags        Tags
-		mockGit     *MockGitOps
-		wantErr     bool
-		wantChanged bool
-	}{
-		{
-			name: "global exclude filters out test files",
-			config: &Config{
-				GlobalExcludes: []string{"**/*_test.go"},
-				Components: map[string]ComponentConfig{
-					"comp1": {Paths: []string{"pkg/**"}},
-				},
-			},
-			tags: Tags{"comp1": "abc123"},
-			mockGit: &MockGitOps{
-				ExistingRefs: map[string]bool{
-					"abc123": true,
-				},
-				CommitsBetween: map[string]map[string][]string{
-					"abc123": {
-						"HEAD": []string{"commit1"},
-					},
-				},
-				FilesInCommit: map[string][]string{
-					"commit1": {
-						"pkg/app/main_test.go", // Excluded by global
-					},
-				},
-			},
-			wantErr:     false,
-			wantChanged: false, // Should not be marked as changed
-		},
-		{
-			name: "global exclude filters out docs",
-			config: &Config{
-				GlobalExcludes: []string{"docs/**", "**/*.md"},
-				Components: map[string]ComponentConfig{
-					"comp1": {Paths: []string{"**"}},
-				},
-			},
-			tags: Tags{"comp1": "abc123"},
-			mockGit: &MockGitOps{
-				ExistingRefs: map[string]bool{
-					"abc123": true,
-				},
-				CommitsBetween: map[string]map[string][]string{
-					"abc123": {
-						"HEAD": []string{"commit1"},
-					},
-				},
-				FilesInCommit: map[string][]string{
-					"commit1": {
-						"docs/api.md", // Excluded by global
-						"README.md",   // Excluded by global
-					},
-				},
-			},
-			wantErr:     false,
-			wantChanged: false,
-		},
-		{
-			name: "component exclude overrides - both apply",
-			config: &Config{
-				GlobalExcludes: []string{"**/*_test.go"},
-				Components: map[string]ComponentConfig{
-					"comp1": {
-						Paths:    []string{"pkg/**"},
-						Excludes: []string{"pkg/vendor/**"},
-					},
-				},
-			},
-			tags: Tags{"comp1": "abc123"},
-			mockGit: &MockGitOps{
-				ExistingRefs: map[string]bool{
-					"abc123": true,
-				},
-				CommitsBetween: map[string]map[string][]string{
-					"abc123": {
-						"HEAD": []string{"commit1"},
-					},
-				},
-				FilesInCommit: map[string][]string{
-					"commit1": {
-						"pkg/app/main.go", // Should match
-					},
-				},
-			},
-			wantErr:     false,
-			wantChanged: true,
-		},
-		{
-			name: "no global excludes - all files considered",
-			config: &Config{
-				Components: map[string]ComponentConfig{
-					"comp1": {Paths: []string{"pkg/**"}},
-				},
-			},
-			tags: Tags{"comp1": "abc123"},
-			mockGit: &MockGitOps{
-				ExistingRefs: map[string]bool{
-					"abc123": true,
-				},
-				CommitsBetween: map[string]map[string][]string{
-					"abc123": {
-						"HEAD": []string{"commit1"},
-					},
-				},
-				FilesInCommit: map[string][]string{
-					"commit1": {
-						"pkg/app/main_test.go", // Would normally be excluded, but no global excludes
-					},
-				},
-			},
-			wantErr:     false,
-			wantChanged: true, // Should match since no excludes
-		},
-		{
-			name: "multiple global excludes",
-			config: &Config{
-				GlobalExcludes: []string{
-					"**/*_test.go",
-					"docs/**",
-					"scripts/**",
-					"*.md",
-				},
-				Components: map[string]ComponentConfig{
-					"comp1": {Paths: []string{"**"}},
-				},
-			},
-			tags: Tags{"comp1": "abc123"},
-			mockGit: &MockGitOps{
-				ExistingRefs: map[string]bool{
-					"abc123": true,
-				},
-				CommitsBetween: map[string]map[string][]string{
-					"abc123": {
-						"HEAD": []string{"commit1"},
-					},
-				},
-				FilesInCommit: map[string][]string{
-					"commit1": {
-						"pkg/app/main_test.go", // Excluded
-						"docs/guide.md",        // Excluded
-						"scripts/deploy.sh",    // Excluded
-						"CHANGELOG.md",         // Excluded
-					},
-				},
-			},
-			wantErr:     false,
-			wantChanged: false, // All files excluded
-		},
-		{
-			name: "global exclude with one non-excluded file",
-			config: &Config{
-				GlobalExcludes: []string{"**/*_test.go"},
-				Components: map[string]ComponentConfig{
-					"comp1": {Paths: []string{"pkg/**"}},
-				},
-			},
-			tags: Tags{"comp1": "abc123"},
-			mockGit: &MockGitOps{
-				ExistingRefs: map[string]bool{
-					"abc123": true,
-				},
-				CommitsBetween: map[string]map[string][]string{
-					"abc123": {
-						"HEAD": []string{"commit1"},
-					},
-				},
-				FilesInCommit: map[string][]string{
-					"commit1": {
-						"pkg/app/main_test.go", // Excluded
-						"pkg/app/main.go",      // Should match
-					},
-				},
-			},
-			wantErr:     false,
-			wantChanged: true, // One file matches
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			detector := &Detector{
-				config: tt.config,
-				git:    tt.mockGit,
-				tags:   tt.tags,
-				target: "HEAD",
-			}
-
-			changes, err := detector.DetectChanges()
-			if (err != nil) != tt.wantErr {
-				t.Errorf("DetectChanges() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-
-			if !tt.wantErr {
-				if got := changes["comp1"]; got != tt.wantChanged {
-					t.Errorf("DetectChanges() comp1 = %v, want %v", got, tt.wantChanged)
-				}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantErr)
 			}
 		})
 	}

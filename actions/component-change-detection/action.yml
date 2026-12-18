@@ -5,45 +5,109 @@ author: Grafana Labs
 inputs:
   config-file:
     description: "Path to component dependencies YAML file"
-    required: true
+    required: false
+    default: ".component-deps.yaml"
   previous-tags-source:
-    description: "Workflow name to get previous tags from"
-    required: true
+    description: "Workflow name to download previous component-tags artifact from (mutually exclusive with tags-file and base-sha)"
+    required: false
+    default: ""
+  tags-file:
+    description: "Path to component-tags JSON file (mutually exclusive with previous-tags-source and base-sha)"
+    required: false
+    default: ""
+  base-sha:
+    description: "Single baseline commit SHA (mutually exclusive with previous-tags-source and tags-file)"
+    required: false
+    default: ""
   target-ref:
     description: "Git ref to compare against"
     required: false
     default: "HEAD"
+  excludes:
+    description: "Extra glob patterns to exclude from build detection (newline-separated)"
+    required: false
+    default: ""
+  test-excludes:
+    description: "Extra glob patterns to exclude from test detection (newline-separated)"
+    required: false
+    default: ""
+  overrides-file:
+    description: "Optional path to external overrides JSON file"
+    required: false
+    default: ""
+  overrides-outcome:
+    description: "Outcome of external overrides pre-step (fails open if non-empty and not success)"
+    required: false
+    default: ""
+  force-all:
+    description: "Force all components to build, test, and deploy"
+    required: false
+    default: "false"
   force-rebuild-all:
-    description: "Force rebuild all components"
+    description: "Alias for force-all (kept for backwards compatibility)"
     required: false
     default: "false"
   force-components:
-    description: "Force rebuild specific components (comma-separated)"
+    description: "Comma-separated list of components to force"
+    required: false
+    default: ""
+  output-file:
+    description: "Path to write full DetectionResult JSON"
     required: false
     default: ""
 
 outputs:
-  # Generic outputs for any component set
   changes_json:
-    description: 'All component changes as JSON object (e.g., {"apiserver": true, "controller": false})'
+    description: 'Effective build changes as JSON object (e.g., {"apiserver": true, "controller": false})'
     value: ${{ steps.detect.outputs.changes_json }}
+  build_changes_json:
+    description: "Effective build changes as JSON object"
+    value: ${{ steps.detect.outputs.build_changes_json }}
+  test_changes_json:
+    description: "Effective test changes as JSON object"
+    value: ${{ steps.detect.outputs.test_changes_json }}
+  deploy_changes_json:
+    description: "Effective deploy changes as JSON object"
+    value: ${{ steps.detect.outputs.deploy_changes_json }}
   components_json:
     description: 'List of all components as JSON array (e.g., ["apiserver", "controller"])'
-    value: ${{ steps.extract-components.outputs.components_json }}
+    value: ${{ steps.detect.outputs.components_json }}
+  deployable_components_json:
+    description: "List of deployable components as JSON array"
+    value: ${{ steps.detect.outputs.deployable_components_json }}
+  results_file:
+    description: "Path to full DetectionResult JSON file"
+    value: ${{ steps.detect.outputs.results_file }}
+  changed_components_bin:
+    description: "Path to the compiled changed-components binary"
+    value: ${{ runner.temp }}/changed-components
 
 runs:
   using: composite
   steps:
-    - name: Extract component list from config
-      id: extract-components
+    - name: Validate baseline inputs
       shell: bash
       env:
-        CONFIG_FILE: ${{ inputs.config-file }}
-      run: ${{ github.action_path }}/scripts/extract-components.sh
+        PREVIOUS_TAGS_SOURCE: ${{ inputs.previous-tags-source }}
+        TAGS_FILE: ${{ inputs.tags-file }}
+        BASE_SHA: ${{ inputs.base-sha }}
+      run: |
+        sources=0
+        [ -n "$PREVIOUS_TAGS_SOURCE" ] && sources=$((sources + 1))
+        [ -n "$TAGS_FILE" ] && sources=$((sources + 1))
+        [ -n "$BASE_SHA" ] && sources=$((sources + 1))
+        if [ "$sources" -gt 1 ]; then
+          echo "::error::previous-tags-source, tags-file, and base-sha are mutually exclusive" >&2
+          exit 1
+        fi
+        if [ -n "$PREVIOUS_TAGS_SOURCE" ]; then
+          rm -rf "${RUNNER_TEMP}/component-change-detection-tags"
+        fi
 
-    # Download previous component tags from the source workflow
+    # Download previous component tags from the source workflow when previous-tags-source is used
     - name: Find last successful workflow run with artifact
       id: find-previous-run
+      if: inputs.previous-tags-source != ''
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         ACTION_PATH: ${{ github.action_path }}
@@ -71,47 +135,102 @@ runs:
           });
 
     - name: Download previous component tags
-      if: steps.find-previous-run.outputs.run-id != ''
+      if: inputs.previous-tags-source != '' && steps.find-previous-run.outputs.run-id != ''
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: component-tags
-        path: .
+        path: ${{ runner.temp }}/component-change-detection-tags
         run-id: ${{ steps.find-previous-run.outputs.run-id }}
         github-token: ${{ github.token }}
       continue-on-error: true
 
-    - name: Check if artifact was found
-      id: check-tags-artifact
-      shell: bash
-      run: ${{ github.action_path }}/scripts/check-artifact.sh
-
-    - name: Prepare previous SHAs for comparison
+    - name: Compute binary cache key
+      id: cache-key
       shell: bash
       env:
-        COMPONENTS_JSON: ${{ steps.extract-components.outputs.components_json }}
-      run: ${{ github.action_path }}/scripts/prepare-previous-tags.sh
+        ACTION_PATH: ${{ github.action_path }}
+        BIN_PATH: ${{ runner.temp }}/changed-components
+      run: |
+        hash="$(find "$ACTION_PATH" \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | awk '{print $1}')"
+        key="changed-components-${RUNNER_OS}-${RUNNER_ARCH}-${hash}"
+        echo "key=${key}" >> "$GITHUB_OUTPUT"
+        if [ -x "$BIN_PATH" ] && [ -f "${BIN_PATH}.key" ] && [ "$(cat "${BIN_PATH}.key")" = "${key}" ]; then
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Restore changed-components binary cache
+      id: binary-cache
+      if: steps.cache-key.outputs.ready != 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/changed-components
+        key: ${{ steps.cache-key.outputs.key }}
 
     - name: Setup Go
+      if: steps.cache-key.outputs.ready != 'true' && steps.binary-cache.outputs.cache-hit != 'true'
       uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         go-version-file: "${{ github.action_path }}/go.mod"
         cache-dependency-path: "${{ github.action_path }}/go.sum"
 
     - name: Build change detector
+      if: steps.cache-key.outputs.ready != 'true' && steps.binary-cache.outputs.cache-hit != 'true'
       shell: bash
-      run: ${{ github.action_path }}/scripts/build-detector.sh
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        BIN_PATH: ${{ runner.temp }}/changed-components
+      run: |
+        if [ ! -x "$BIN_PATH" ]; then
+          "$ACTION_PATH/scripts/build-detector.sh" "$BIN_PATH"
+        fi
 
     - name: Detect changes
       id: detect
       shell: bash
       env:
-        FORCE_REBUILD_ALL: ${{ inputs.force-rebuild-all }}
-        FORCE_COMPONENTS: ${{ inputs.force-components }}
-        COMPONENTS_JSON: ${{ steps.extract-components.outputs.components_json }}
-        TARGET_REF: ${{ inputs.target-ref }}
+        BIN_PATH: ${{ runner.temp }}/changed-components
+        CACHE_KEY: ${{ steps.cache-key.outputs.key }}
         CONFIG_FILE: ${{ inputs.config-file }}
-        # Use actual PR commit SHA, not the temporary merge commit
-        COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        REPO_ROOT: ${{ github.workspace }}
-        BINARY_PATH: ${{ github.action_path }}/changed-components
-      run: ${{ github.action_path }}/scripts/detect-changes --github-output
+        PREVIOUS_TAGS_SOURCE: ${{ inputs.previous-tags-source }}
+        TAGS_FILE: ${{ inputs.tags-file }}
+        BASE_SHA: ${{ inputs.base-sha }}
+        TARGET_REF: ${{ inputs.target-ref }}
+        EXCLUDES: ${{ inputs.excludes }}
+        TEST_EXCLUDES: ${{ inputs.test-excludes }}
+        OVERRIDES_FILE: ${{ inputs.overrides-file }}
+        OVERRIDES_OUTCOME: ${{ inputs.overrides-outcome }}
+        FORCE_ALL: ${{ inputs.force-all == 'true' || inputs.force-rebuild-all == 'true' }}
+        FORCE_COMPONENTS: ${{ inputs.force-components }}
+        OUTPUT_FILE: ${{ inputs.output-file || format('{0}/detection-results.json', runner.temp) }}
+      run: |
+        chmod +x "$BIN_PATH"
+        printf '%s' "$CACHE_KEY" > "${BIN_PATH}.key"
+        args=(detect --config "$CONFIG_FILE" --target "$TARGET_REF" --output "$OUTPUT_FILE")
+        if [ -n "$BASE_SHA" ]; then
+          args+=(--base-sha "$BASE_SHA")
+        elif [ -n "$TAGS_FILE" ]; then
+          args+=(--tags "$TAGS_FILE")
+        elif [ -n "$PREVIOUS_TAGS_SOURCE" ]; then
+          args+=(--tags "${RUNNER_TEMP}/component-change-detection-tags/component-tags.json")
+        fi
+        while IFS= read -r pattern; do
+          [ -n "$pattern" ] && args+=(--exclude "$pattern")
+        done <<< "$EXCLUDES"
+        while IFS= read -r pattern; do
+          [ -n "$pattern" ] && args+=(--test-exclude "$pattern")
+        done <<< "$TEST_EXCLUDES"
+        if [ -n "$OVERRIDES_FILE" ]; then
+          args+=(--overrides "$OVERRIDES_FILE")
+        fi
+        if [ -n "$OVERRIDES_OUTCOME" ]; then
+          args+=(--overrides-outcome "$OVERRIDES_OUTCOME")
+        fi
+        if [ "$FORCE_ALL" = "true" ]; then
+          args+=(--force-all)
+        fi
+        if [ -n "$FORCE_COMPONENTS" ]; then
+          args+=(--force-components "$FORCE_COMPONENTS")
+        fi
+        "$BIN_PATH" "${args[@]}"

@@ -1,6 +1,6 @@
 # component-change-detection
 
-This is a composite GitHub Action that determines which components need rebuilding by analyzing git history, dependency relationships, and file changes. It enables selective deployment by comparing the current commit against a previous deployment.
+This is a composite GitHub Action that determines which components need building, testing, and deploying by analyzing git history, dependency relationships, path globs, and optional external overrides.
 
 <!-- x-release-please-start-version -->
 
@@ -19,9 +19,9 @@ jobs:
       contents: read
     steps:
       - name: Checkout with history
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v1.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 100
+          fetch-depth: 0
 
       - name: Detect changed components
         id: detect
@@ -31,12 +31,12 @@ jobs:
           previous-tags-source: "deploy-prod.yml"
 
       - name: Build apiserver (if changed)
-        if: fromJSON(steps.detect.outputs.changes_json).apiserver == true
+        if: fromJSON(steps.detect.outputs.build_changes_json).apiserver == true
         run: make build-apiserver
 
-      - name: Build controller (if changed)
-        if: fromJSON(steps.detect.outputs.changes_json).controller == true
-        run: make build-controller
+      - name: Test apiserver (if changed)
+        if: fromJSON(steps.detect.outputs.test_changes_json).apiserver == true
+        run: make test-apiserver
 ```
 
 <!-- x-release-please-end-version -->
@@ -45,13 +45,21 @@ jobs:
 
 <!-- BEGIN_INPUTS -->
 
-| Name                   | Type    | Required | Default | Description                                         |
-| ---------------------- | ------- | -------- | ------- | --------------------------------------------------- |
-| `config-file`          | String  | Yes      |         | Path to component dependencies YAML file            |
-| `force-components`     | String  | No       |         | Force rebuild specific components (comma-separated) |
-| `force-rebuild-all`    | Boolean | No       | `false` | Force rebuild all components                        |
-| `previous-tags-source` | String  | Yes      |         | Workflow name to get previous tags from             |
-| `target-ref`           | String  | No       | `HEAD`  | Git ref to compare against                          |
+| Name                   | Type    | Required | Default                | Description                                                                                                      |
+| ---------------------- | ------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `base-sha`             | String  | No       |                        | Single baseline commit SHA (mutually exclusive with previous-tags-source and tags-file)                          |
+| `config-file`          | String  | No       | `.component-deps.yaml` | Path to component dependencies YAML file                                                                         |
+| `excludes`             | String  | No       |                        | Extra glob patterns to exclude from build detection (newline-separated)                                          |
+| `force-all`            | Boolean | No       | `false`                | Force all components to build, test, and deploy                                                                  |
+| `force-components`     | String  | No       |                        | Comma-separated list of components to force                                                                      |
+| `force-rebuild-all`    | Boolean | No       | `false`                | Alias for force-all (kept for backwards compatibility)                                                           |
+| `output-file`          | String  | No       |                        | Path to write full DetectionResult JSON                                                                          |
+| `overrides-file`       | String  | No       |                        | Optional path to external overrides JSON file                                                                    |
+| `overrides-outcome`    | String  | No       |                        | Outcome of external overrides pre-step (fails open if non-empty and not success)                                 |
+| `previous-tags-source` | String  | No       |                        | Workflow name to download previous component-tags artifact from (mutually exclusive with tags-file and base-sha) |
+| `tags-file`            | String  | No       |                        | Path to component-tags JSON file (mutually exclusive with previous-tags-source and base-sha)                     |
+| `target-ref`           | String  | No       | `HEAD`                 | Git ref to compare against                                                                                       |
+| `test-excludes`        | String  | No       |                        | Extra glob patterns to exclude from test detection (newline-separated)                                           |
 
 <!-- END_INPUTS -->
 
@@ -59,10 +67,16 @@ jobs:
 
 <!-- BEGIN_OUTPUTS -->
 
-| Name              | Description                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------- |
-| `changes_json`    | All component changes as JSON object (e.g., {"apiserver": true, "controller": false}) |
-| `components_json` | List of all components as JSON array (e.g., ["apiserver", "controller"])              |
+| Name                         | Description                                                                             |
+| ---------------------------- | --------------------------------------------------------------------------------------- |
+| `build_changes_json`         | Effective build changes as JSON object                                                  |
+| `changed_components_bin`     | Path to the compiled changed-components binary                                          |
+| `changes_json`               | Effective build changes as JSON object (e.g., {"apiserver": true, "controller": false}) |
+| `components_json`            | List of all components as JSON array (e.g., ["apiserver", "controller"])                |
+| `deploy_changes_json`        | Effective deploy changes as JSON object                                                 |
+| `deployable_components_json` | List of deployable components as JSON array                                             |
+| `results_file`               | Path to full DetectionResult JSON file                                                  |
+| `test_changes_json`          | Effective test changes as JSON object                                                   |
 
 <!-- END_OUTPUTS -->
 
@@ -71,9 +85,14 @@ jobs:
 Create a `.component-deps.yaml` file in your repository root:
 
 ```yaml
-# Global exclusions applied to all components
+# Global build exclusions applied to all components
 global_excludes:
   - "**/*.test.ts"
+  - "docs/**"
+  - "**/*.md"
+
+# Global test exclusions applied to all components
+global_test_excludes:
   - "docs/**"
   - "**/*.md"
 
@@ -81,142 +100,59 @@ components:
   migrator:
     paths:
       - "database/migrations/**"
+    test_paths:
+      - "scripts/test-migrations.sh"
     excludes: []
     dependencies: []
 
   apiserver:
     paths:
-      - "**" # Watch all code
+      - "cmd/apiserver/**"
+    test_paths:
+      - "vitest.config.mts"
     excludes:
       - "database/migrations/**"
-    dependencies:
-      - migrator # If migrator changes, apiserver rebuilds too
-```
-
-### Path Patterns
-
-Supports glob patterns with `**` for recursive matching:
-
-```yaml
-paths:
-  - "**/*.go" # All Go files
-  - "cmd/apiserver/**" # Everything under cmd/apiserver
-  - "go.mod" # Specific files
-  - "**" # Watch everything (use with excludes)
-```
-
-### Dependencies
-
-When a component changes, all components that depend on it are automatically marked as changed:
-
-```yaml
-components:
-  shared_lib:
-    paths:
-      - "lib/**"
     dependencies: []
-
-  apiserver:
-    paths:
-      - "cmd/apiserver/**"
-    dependencies:
-      - shared_lib # Rebuilds when shared_lib changes
+    test_dependencies:
+      - migrator
 ```
 
-## Component Tags Artifact
+### Fields
 
-Your deployment workflow must upload a `component-tags` artifact after successful deployment:
+- `global_excludes`: build-only global exclusions.
+- `global_test_excludes`: global exclusions for test detection. Test detection matches `(paths + test_paths)` minus `global_test_excludes`, so test files inside component `paths` still trigger tests.
+- `paths`: globs that trigger a build (and tests). Leave empty (`[]`) for test-only components.
+- `test_paths`: extra globs outside `paths` that trigger tests without triggering a build.
+- `excludes` / `test_excludes`: per-component build and test exclusions.
+- `dependencies` / `test_dependencies`: upstream components whose changes propagate to builds or tests.
+- `deployable`: defaults to `true` when `paths` is non-empty and `false` when `paths` is empty. Set `deployable: false` for components that build a non-deployable image.
+- `dry_run`: defaults to `false`. When `true`, `build_changes_json` and `test_changes_json` stay `true` while raw detected flags are reported in `results_file`. `deploy_changes_json` ignores `dry_run` so selective production deployments remain selective during CI dry-run rollouts.
 
-```yaml
-# In your deploy workflow
-- name: Upload component tags
-  uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-  with:
-    name: component-tags
-    path: component-tags.json
-    retention-days: 90
-```
+## Baseline Modes
 
-The `component-tags.json` format:
+Provide at most one baseline input (`previous-tags-source`, `tags-file`, or `base-sha`):
 
-```json
-{
-  "apiserver": {
-    "commitSHA": "abc123def",
-    "digest": "abc123d@sha256:..."
-  },
-  "controller": {
-    "commitSHA": "abc123def",
-    "digest": "abc123d@sha256:..."
-  }
-}
-```
+- `previous-tags-source`: downloads the `component-tags` artifact from the latest successful run of that workflow on `main`.
+- `tags-file`: reads a local `component-tags.json` file directly. Supports both `{"comp": {"commitSHA": "...", "digest": "..."}}` and flat `{"comp": "sha"}` formats.
+- `base-sha`: compares every component against a single commit SHA (for example, a pull request base commit).
+- None provided (or missing/unreadable tags file): fails open and marks all components as changed.
 
-## How It Works
+## CLI Subcommands
 
-1. Downloads `component-tags.json` from the last successful deployment via the `previous-tags-source` workflow
-2. Extracts component list from `.component-deps.yaml`
-3. Compiles the Go-based change detection tool
-4. Compares each component's paths against git diff between current commit and previous deployment
-5. Applies exclusion patterns (global and component-specific)
-6. Builds dependency graph and propagates changes through dependencies
-7. Sets GitHub Actions outputs for each component
+The compiled binary (`changed_components_bin`) provides two subcommands:
 
-## Advanced Examples
-
-### Force Rebuild Specific Components
-
-```yaml
-- uses: grafana/shared-workflows/actions/component-change-detection@component-change-detection/v1.0.0
-  with:
-    config-file: ".component-deps.yaml"
-    previous-tags-source: "deploy-prod.yml"
-    force-components: "apiserver,controller"
-```
-
-### Force Rebuild All
-
-```yaml
-- uses: grafana/shared-workflows/actions/component-change-detection@component-change-detection/v1.0.0
-  with:
-    config-file: ".component-deps.yaml"
-    previous-tags-source: "deploy-prod.yml"
-    force-rebuild-all: "true"
-```
-
-### Compare Against Specific Ref
-
-```yaml
-- uses: grafana/shared-workflows/actions/component-change-detection@component-change-detection/v1.0.0
-  with:
-    config-file: ".component-deps.yaml"
-    previous-tags-source: "deploy-prod.yml"
-    target-ref: "v1.0.0"
-```
+- `changed-components detect`: computes build, test, and deploy decisions and writes `DetectionResult` JSON plus `$GITHUB_OUTPUT`.
+- `changed-components format-preview`: renders a markdown pull request preview comment from one or two `DetectionResult` JSON files.
 
 ## Requirements
 
-- **Git history**: Checkout with `fetch-depth: 100` or more to ensure commits are available for comparison
-- **Deployment workflow**: Must upload `component-tags` artifact after deployment
-- **yq**: Pre-installed on GitHub-hosted runners
-- **jq**: Pre-installed on GitHub-hosted runners
-- **Go**: Automatically installed by the action via `actions/setup-go`
+- **Git history**: Checkout with `fetch-depth: 0` (or enough commits to reach baseline commits).
+- **Go**: Installed automatically on binary cache miss via `actions/setup-go`.
 
 ## Permissions
 
-This action requires the following GitHub token permissions:
-
 ```yaml
 permissions:
-  actions: read # Download artifacts from previous workflow runs
+  actions: read # Required only when using previous-tags-source
   contents: read # Checkout code and read git history
 ```
-
-## Troubleshooting
-
-| Issue                               | Cause                                            | Solution                                                                         |
-| ----------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------- |
-| "No previous build state found"     | First deployment or artifact expired             | All components will be marked as changed (safe default)                          |
-| Components always marked as changed | Previous tags not being saved/uploaded correctly | Ensure deployment workflow uploads `component-tags` artifact with correct format |
-| "Git operation failed"              | Not enough git history fetched                   | Increase `fetch-depth` in checkout step (e.g., `fetch-depth: 200`)               |
-| Circular dependency detected        | Component A depends on B, and B depends on A     | Remove circular dependency in `.component-deps.yaml`                             |
