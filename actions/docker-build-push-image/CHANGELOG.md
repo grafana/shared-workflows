@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/grafana/shared-workflows/compare/docker-build-push-image/v1.1.0...docker-build-push-image/v1.2.0) (2026-12-22)
+
+
+### 🎉 Features
+
+* **docker-build-push-image:** add Cloudsmith as a registry, with build provenance ([#2423](https://github.com/grafana/shared-workflows/issues/2423)) ([e8fdde1](https://github.com/grafana/shared-workflows/commit/e8fdde19db3daeb2cdc5c55c8c0a953db2927043))
+
 ## [1.1.0](https://github.com/grafana/shared-workflows/compare/docker-build-push-image/v1.0.0...docker-build-push-image/v1.1.0) (2026-12-15)
 
 
