@@ -24,9 +24,18 @@ rules:
     # to a released reusable workflow belongs in its own PR. See issue #1466.
     # setup-qemu is action-only because docker-build-push-multiarch builds each
     # platform on its native runner rather than using QEMU emulation.
+    # TODO: the cloudsmith-* inputs are action-only until docker-build-push-multiarch
+    # forwards them to both actions it calls and grants the attestation
+    # permissions. The workflow pins released action versions, so that's a
+    # follow-up once these actions are released.
     action-only-inputs:
       - annotations
       - builder
+      - cloudsmith-image
+      - cloudsmith-namespace
+      - cloudsmith-registry
+      - cloudsmith-repository
+      - cloudsmith-service-slug
       - setup-qemu
 
     # The workflow builds one image per platform and merges them into a manifest,

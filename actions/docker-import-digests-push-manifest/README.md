@@ -40,17 +40,40 @@ jobs:
 
 <!-- x-release-please-end-version -->
 
+## Cloudsmith
+
+An image in `images` on `cloudsmith-registry` (default `docker.artifacts.grafana.com`) is pushed to Cloudsmith. The action
+logs in the same way as [docker-build-push-image]: it exchanges the job's GitHub OIDC token for a short-lived token for
+the `cloudsmith-service-slug` service account, so no API key is stored.
+
+The merged image then gets GitHub build provenance with
+[actions/attest-build-provenance](https://github.com/actions/attest-build-provenance), stored next to the image as an OCI
+referrer and in the repository's GitHub attestations. At most one Cloudsmith image is supported.
+
+The job needs these permissions:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+```
+
 ## Inputs
 
 <!-- BEGIN_INPUTS -->
 
-| Name               | Type    | Required | Default | Description                                                                                                                                                                                                             |
-| ------------------ | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gar-environment`  | String  | No       | `dev`   | Environment for pushing artifacts (can be either dev or prod). This sets the GAR Project to either `grafanalabs-dev` or `grafanalabs-global`.                                                                           |
-| `generate-summary` | Boolean | No       | `false` | Generates both a markdown summary and outputs the env variable OCI_MANIFEST_OUTPUT_JSON. Only runs when `push` is also `true`.                                                                                          |
-| `images`           | String  | Yes      |         | CSV of Docker images to push. These images should not include tags. Ex: us-docker.pkg.dev/grafanalabs-dev/gar-registry/image-name Docker Hub images are not supported; they are published from GAR by gar-image-mirror. |
-| `push`             | Boolean | No       | `false` | Whether to push the manifest to the configured registries.                                                                                                                                                              |
-| `tags`             | String  | Yes      |         | List of Docker tags to be pushed.                                                                                                                                                                                       |
+| Name                      | Type    | Required | Default                        | Description                                                                                                                                                                                                                                                                                                                 |
+| ------------------------- | ------- | -------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cloudsmith-namespace`    | String  | No       | `grafanalabs`                  | Cloudsmith workspace that owns the repository and the service account.                                                                                                                                                                                                                                                      |
+| `cloudsmith-registry`     | String  | No       | `docker.artifacts.grafana.com` | Cloudsmith Docker registry host. An image in `images` on this host is pushed to Cloudsmith, and its manifest gets GitHub build provenance.                                                                                                                                                                                  |
+| `cloudsmith-service-slug` | String  | No       |                                | Slug of the Cloudsmith service account to log in as. The job's GitHub OIDC token is exchanged for a short-lived token for this account, so the job needs `id-token: write` and no stored API key. Default: `${GitHub Repo Name}-ci`                                                                                         |
+| `gar-environment`         | String  | No       | `dev`                          | Environment for pushing artifacts (can be either dev or prod). This sets the GAR Project to either `grafanalabs-dev` or `grafanalabs-global`.                                                                                                                                                                               |
+| `generate-summary`        | Boolean | No       | `false`                        | Generates both a markdown summary and outputs the env variable OCI_MANIFEST_OUTPUT_JSON. Only runs when `push` is also `true`.                                                                                                                                                                                              |
+| `images`                  | String  | Yes      |                                | CSV of Docker images to push. These images should not include tags. Ex: us-docker.pkg.dev/grafanalabs-dev/gar-registry/image-name,docker.artifacts.grafana.com/repo-dev/image-name At most one image may be on `cloudsmith-registry`. Docker Hub images are not supported; they are published from GAR by gar-image-mirror. |
+| `push`                    | Boolean | No       | `false`                        | Whether to push the manifest to the configured registries.                                                                                                                                                                                                                                                                  |
+| `tags`                    | String  | Yes      |                                | List of Docker tags to be pushed.                                                                                                                                                                                                                                                                                           |
 
 <!-- END_INPUTS -->
 

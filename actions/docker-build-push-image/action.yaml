@@ -1,5 +1,5 @@
 name: Build and Push Docker Image
-description: Composite action to build a docker image and push it to GAR
+description: Composite action to build a docker image and push it to GAR and Cloudsmith
 
 inputs:
   annotations:
@@ -41,6 +41,27 @@ inputs:
 
       [More about GHA and container caching](https://www.kenmuse.com/blog/implementing-docker-layer-caching-in-github-actions/)
     default: type=gha,mode=max
+  cloudsmith-image:
+    description: |
+      Name of the image inside the Cloudsmith repository.
+      Default: `${GitHub Repo Name}`.
+  cloudsmith-namespace:
+    description: |
+      Cloudsmith workspace that owns the repository and the service account.
+    default: grafanalabs
+  cloudsmith-registry:
+    description: |
+      Cloudsmith Docker registry host to push images to.
+    default: docker.artifacts.grafana.com
+  cloudsmith-repository:
+    description: |
+      Cloudsmith repository to push images to.
+      Default: `${GitHub Repo Name}-dev`
+  cloudsmith-service-slug:
+    description: |
+      Slug of the Cloudsmith service account to log in as. The job's GitHub OIDC token is exchanged for a short-lived
+      token for this account, so the job needs `id-token: write` and no stored API key.
+      Default: `${GitHub Repo Name}-ci`
   context:
     description: |
       Path to the Docker build context.
@@ -107,7 +128,7 @@ inputs:
   registries:
     description: |
       CSV list of registries to build images for.
-      The only accepted registry is "gar". Docker Hub images are published from GAR by gar-image-mirror.
+      Accepted registries are "gar" and "cloudsmith". Docker Hub images are published from GAR by gar-image-mirror.
   secrets:
     description: |
       Secrets to expose to the build. Only needed when authenticating to private repositories outside the repository in which the image is being built.
@@ -178,10 +199,13 @@ runs:
         #############################################################
 
         for r in ${REGISTRIES//,/ }; do
-          if [ "${r}" != "gar" ]; then
-            echo "::error::Unsupported registry \"${r}\". The only accepted registry is \"gar\"; Docker Hub images are published from GAR by gar-image-mirror."
-            exit 1
-          fi
+          case "${r}" in
+            gar | cloudsmith) ;;
+            *)
+              echo "::error::Unsupported registry \"${r}\". Accepted registries are \"gar\" and \"cloudsmith\"; Docker Hub images are published from GAR by gar-image-mirror."
+              exit 1
+              ;;
+          esac
           echo "include-${r}=true" | tee -a "${GITHUB_OUTPUT}"
         done
 
@@ -198,11 +222,25 @@ runs:
       run: |
         bash "${GITHUB_ACTION_PATH}/gar-setup-project-vars.sh"
 
+    - name: Setup Cloudsmith variables
+      id: setup-cloudsmith-vars
+      if: ${{ steps.registries.outputs.include-cloudsmith == 'true' }}
+      shell: bash
+      env:
+        CLOUDSMITH_REPO: ${{ inputs.cloudsmith-repository }}
+        CLOUDSMITH_IMAGE: ${{ inputs.cloudsmith-image }}
+        CLOUDSMITH_SERVICE_SLUG: ${{ inputs.cloudsmith-service-slug }}
+        REGISTRY: ${{ inputs.cloudsmith-registry }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        bash "${GITHUB_ACTION_PATH}/cloudsmith-setup-project-vars.sh"
+
     - name: Finalize build vars
       id: setup-vars
       shell: bash
       env:
         GAR_IMAGE: ${{ steps.setup-gar-vars.outputs.image }}
+        CLOUDSMITH_IMAGE: ${{ steps.setup-cloudsmith-vars.outputs.image }}
         PUSH: ${{ inputs.push }}
       run: |
         #############################################################
@@ -216,7 +254,7 @@ runs:
         #############################################################
 
         images=""
-        for image in "${GAR_IMAGE}"
+        for image in "${GAR_IMAGE}" "${CLOUDSMITH_IMAGE}"
         do
           # if an image is not the emptry string, add it to the list
           if [ -n "${image}" ]; then
@@ -243,6 +281,30 @@ runs:
     - name: Login to GAR
       if: ${{ inputs.push == 'true' && steps.registries.outputs.include-gar == 'true' }}
       uses: grafana/shared-workflows/actions/login-to-gar@afad5c7621e788905e6417f05b492972685ab1eb # login-to-gar/v1.0.4
+
+    # Exchanges the job's GitHub OIDC token for a short-lived Cloudsmith token.
+    # configure-environment is off so the token is only a masked step output:
+    # it isn't exported to later steps of the caller's job, and any CLOUDSMITH_*
+    # variables the caller set are left alone.
+    - name: Login to Cloudsmith with OIDC
+      id: cloudsmith-oidc
+      if: ${{ inputs.push == 'true' && steps.registries.outputs.include-cloudsmith == 'true' }}
+      uses: cloudsmith-io/cloudsmith-cli-action@588ab68e633b5d891e63f9135ec265c053f2fedf # v3.5.1 trufflehog:ignore
+      with:
+        oidc-namespace: ${{ inputs.cloudsmith-namespace }}
+        oidc-service-slug: ${{ steps.setup-cloudsmith-vars.outputs.service-slug }}
+        export-auth-token: "true"
+        configure-environment: "false"
+        verify-auth: "true"
+
+    # Cloudsmith accepts the OIDC token as a password with the username "token".
+    - name: Login to the Cloudsmith Docker registry
+      if: ${{ inputs.push == 'true' && steps.registries.outputs.include-cloudsmith == 'true' }}
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ${{ inputs.cloudsmith-registry }}
+        username: token
+        password: ${{ steps.cloudsmith-oidc.outputs.oidc-token }}
 
     - name: Extract metadata (tags, labels) for Docker
       id: meta
@@ -344,6 +406,20 @@ runs:
         ssh: ${{ inputs.ssh }}
         tags: ${{ inputs.include-tags-in-push == 'true' && steps.meta.outputs.tags || steps.setup-vars.outputs.images }}
         target: ${{ inputs.target }}
+
+    # Every image pushed to Cloudsmith gets GitHub build provenance, stored next
+    # to the image as an OCI referrer and in the repository's GitHub
+    # attestations, so promotion can check where it was built. Digest-only
+    # pushes (include-tags-in-push: false) are skipped: in native multi-arch
+    # builds they are per-platform images, and docker-import-digests-push-manifest
+    # attests the merged index instead.
+    - name: Attest build provenance for Cloudsmith
+      if: ${{ inputs.push == 'true' && steps.registries.outputs.include-cloudsmith == 'true' && inputs.include-tags-in-push == 'true' && steps.build.outputs.digest != '' }}
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-name: ${{ steps.setup-cloudsmith-vars.outputs.image }}
+        subject-digest: ${{ steps.build.outputs.digest }}
+        push-to-registry: true
 
     - name: Delete Google Application Credentials file
       if: ${{ always() && inputs.gar-delete-credentials-file == 'true' && env.GOOGLE_APPLICATION_CREDENTIALS != '' }}
