@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/grafana/shared-workflows/compare/docker-import-digests-push-manifest/v1.0.0...docker-import-digests-push-manifest/v1.1.0) (2026-12-22)
+
+
+### 🎉 Features
+
+* **docker-build-push-image:** add Cloudsmith as a registry, with build provenance ([#2423](https://github.com/grafana/shared-workflows/issues/2423)) ([e8fdde1](https://github.com/grafana/shared-workflows/commit/e8fdde19db3daeb2cdc5c55c8c0a953db2927043))
+
 ## [1.0.0](https://github.com/grafana/shared-workflows/compare/docker-import-digests-push-manifest/v0.2.3...docker-import-digests-push-manifest/v1.0.0) (2026-11-03)
 
 
