@@ -141,13 +141,29 @@ the Cloudsmith repository. Both are managed in Terraform.
 The Cloudsmith token isn't exported to the rest of the job. Docker's login stays in place for later steps, as it does
 for GAR, so steps that push to the registry, such as signing the image, work without logging in again.
 
+Every image pushed to Cloudsmith gets GitHub build provenance with
+[actions/attest-build-provenance](https://github.com/actions/attest-build-provenance). The attestation is stored next to
+the image as an OCI referrer and in the repository's GitHub attestations, so promotion can check where the image was
+built. This needs two more permissions: `attestations: write` and `artifact-metadata: write`. Digest-only pushes
+(`include-tags-in-push: false`) aren't attested; in native multi-arch builds,
+[docker-import-digests-push-manifest](../docker-import-digests-push-manifest/README.md) attests the merged image.
+The `docker-build-push-multiarch` reusable workflow doesn't pass the Cloudsmith inputs through yet, so for now call the
+two actions directly.
+
 ```yaml
-- uses: grafana/shared-workflows/actions/docker-build-push-image@<version>
-  with:
-    platforms: linux/arm64,linux/amd64
-    tags: ${{ github.sha }}
-    push: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
-    registries: gar,cloudsmith
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+steps:
+  - uses: grafana/shared-workflows/actions/docker-build-push-image@<version>
+    with:
+      platforms: linux/arm64,linux/amd64
+      tags: ${{ github.sha }}
+      push: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
+      registries: gar,cloudsmith
 ```
 
 ## Adding New Registries

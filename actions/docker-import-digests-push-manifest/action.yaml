@@ -2,6 +2,20 @@ name: Download and Merge Docker Digests into Manifest
 description: Composite action to export and upload a docker manifest
 
 inputs:
+  cloudsmith-namespace:
+    description: |
+      Cloudsmith workspace that owns the repository and the service account.
+    default: grafanalabs
+  cloudsmith-registry:
+    description: |
+      Cloudsmith Docker registry host. An image in `images` on this host is pushed to Cloudsmith, and its manifest gets
+      GitHub build provenance.
+    default: docker.artifacts.grafana.com
+  cloudsmith-service-slug:
+    description: |
+      Slug of the Cloudsmith service account to log in as. The job's GitHub OIDC token is exchanged for a short-lived
+      token for this account, so the job needs `id-token: write` and no stored API key.
+      Default: `${GitHub Repo Name}-ci`
   gar-environment:
     description: |
       Environment for pushing artifacts (can be either dev or prod).
@@ -10,7 +24,8 @@ inputs:
   images:
     description: |
       CSV of Docker images to push. These images should not include tags.
-      Ex: us-docker.pkg.dev/grafanalabs-dev/gar-registry/image-name
+      Ex: us-docker.pkg.dev/grafanalabs-dev/gar-registry/image-name,docker.artifacts.grafana.com/repo-dev/image-name
+      At most one image may be on `cloudsmith-registry`.
       Docker Hub images are not supported; they are published from GAR by gar-image-mirror.
     required: true
   generate-summary:
@@ -55,17 +70,22 @@ runs:
       if: ${{ inputs.push == 'true' }}
       env:
         IMAGES: ${{ inputs.images }}
+        CLOUDSMITH_REGISTRY: ${{ inputs.cloudsmith-registry }}
+        CLOUDSMITH_SERVICE_SLUG: ${{ inputs.cloudsmith-service-slug }}
+        GH_REPO: ${{ github.repository }}
       shell: bash
       run: |
         ##################################################################
         # This step parses the input image list to determine if
-        # gar images have been passed in... so we can determine
-        # which systems to login to. Docker Hub images are rejected.
+        # gar or cloudsmith images have been passed in... so we can
+        # determine which systems to login to. Docker Hub images are
+        # rejected.
         ##################################################################
 
         set -euo pipefail
 
         GAR_IMAGE=false
+        CLOUDSMITH_IMAGES=()
 
         IFS=',' read -ra IMAGE_LIST <<< "${IMAGES}"
 
@@ -84,6 +104,9 @@ runs:
           if [[ "$registry" == *".pkg.dev" ]] || [[ "$registry" == *"gcr.io" ]]; then
             echo "$image → Google Artifact Registry"
             GAR_IMAGE=true
+          elif [[ "$registry" == "${CLOUDSMITH_REGISTRY}" ]]; then
+            echo "$image → Cloudsmith"
+            CLOUDSMITH_IMAGES+=("$image")
           else
             echo "$image → Other registry ($registry)"
           fi
@@ -93,9 +116,46 @@ runs:
           echo "include-gar=true" | tee -a "${GITHUB_OUTPUT}"
         fi
 
+        # The attestation step takes one subject, so only one Cloudsmith image is supported.
+        if (( ${#CLOUDSMITH_IMAGES[@]} > 1 )); then
+          echo "::error::Got ${#CLOUDSMITH_IMAGES[@]} images on ${CLOUDSMITH_REGISTRY}; at most one Cloudsmith image is supported."
+          exit 1
+        fi
+
+        if (( ${#CLOUDSMITH_IMAGES[@]} == 1 )); then
+          gh_repo_name="${GH_REPO#*/}" # ex: grafana/repo -> repo
+          service_slug="${CLOUDSMITH_SERVICE_SLUG:-${gh_repo_name//_/-}-ci}"
+          echo "include-cloudsmith=true" | tee -a "${GITHUB_OUTPUT}"
+          echo "cloudsmith-image=${CLOUDSMITH_IMAGES[0]}" | tee -a "${GITHUB_OUTPUT}"
+          echo "cloudsmith-service-slug=${service_slug}" | tee -a "${GITHUB_OUTPUT}"
+        fi
+
     - name: Login to GAR
       if: ${{ steps.prepare-vars.outputs.include-gar == 'true' }}
       uses: grafana/shared-workflows/actions/login-to-gar@afad5c7621e788905e6417f05b492972685ab1eb # login-to-gar/v1.0.4
+
+    # Same login as docker-build-push-image: the job's GitHub OIDC token is
+    # exchanged for a short-lived Cloudsmith token, kept as a masked step output
+    # and not exported to the rest of the caller's job.
+    - name: Login to Cloudsmith with OIDC
+      id: cloudsmith-oidc
+      if: ${{ steps.prepare-vars.outputs.include-cloudsmith == 'true' }}
+      uses: cloudsmith-io/cloudsmith-cli-action@588ab68e633b5d891e63f9135ec265c053f2fedf # v3.5.1 trufflehog:ignore
+      with:
+        oidc-namespace: ${{ inputs.cloudsmith-namespace }}
+        oidc-service-slug: ${{ steps.prepare-vars.outputs.cloudsmith-service-slug }}
+        export-auth-token: "true"
+        configure-environment: "false"
+        verify-auth: "true"
+
+    # Cloudsmith accepts the OIDC token as a password with the username "token".
+    - name: Login to the Cloudsmith Docker registry
+      if: ${{ steps.prepare-vars.outputs.include-cloudsmith == 'true' }}
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ${{ inputs.cloudsmith-registry }}
+        username: token
+        password: ${{ steps.cloudsmith-oidc.outputs.oidc-token }}
 
     - name: Extract metadata (tags, labels) for Docker
       id: meta
@@ -146,6 +206,37 @@ runs:
           echo "Inspecting $tag"
           docker buildx imagetools inspect "$tag"
         done
+
+    # Every tag of the Cloudsmith image points at the same merged index, so
+    # read the index digest from the first one.
+    - name: Resolve the Cloudsmith index digest
+      id: cloudsmith-digest
+      if: ${{ steps.prepare-vars.outputs.include-cloudsmith == 'true' }}
+      shell: bash
+      env:
+        CLOUDSMITH_IMAGE: ${{ steps.prepare-vars.outputs.cloudsmith-image }}
+      run: |
+        set -euo pipefail
+
+        tag="$(jq -r --arg image "${CLOUDSMITH_IMAGE}" '[.tags[] | select(startswith($image + ":"))] | first // empty' <<< "${DOCKER_METADATA_OUTPUT_JSON}")"
+        if [ -z "${tag}" ]; then
+          echo "::error::No tags were generated for ${CLOUDSMITH_IMAGE}"
+          exit 1
+        fi
+
+        digest="$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest}}' | jq -r '.digest')"
+        echo "digest=${digest}" | tee -a "${GITHUB_OUTPUT}"
+
+    # GitHub build provenance for the merged index, stored next to the image as
+    # an OCI referrer and in the repository's GitHub attestations, so promotion
+    # can check where it was built.
+    - name: Attest build provenance for Cloudsmith
+      if: ${{ steps.prepare-vars.outputs.include-cloudsmith == 'true' }}
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-name: ${{ steps.prepare-vars.outputs.cloudsmith-image }}
+        subject-digest: ${{ steps.cloudsmith-digest.outputs.digest }}
+        push-to-registry: true
 
     - name: Set up Go
       if: ${{ inputs.push == 'true' && inputs.generate-summary == 'true' }}
