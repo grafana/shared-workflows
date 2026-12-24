@@ -26,6 +26,34 @@ permissions:
   contents: read
 
 jobs:
+  go-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: actions/component-change-detection/go.mod
+          cache-dependency-path: actions/component-change-detection/go.sum
+
+      - name: Run Go unit and integration tests
+        working-directory: actions/component-change-detection
+        run: |
+          go test -race -v ./...
+          go test -tags=integration -race -v ./pkg/changedetector
+
   test:
     runs-on: ubuntu-latest
     permissions:
@@ -44,7 +72,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Test Component Change Detection
+      - name: Test Component Change Detection (previous-tags-source mode)
         id: test
         uses: ./actions/component-change-detection
         with:
@@ -52,8 +80,49 @@ jobs:
           previous-tags-source: test-workflow-nonexistent.yml
           target-ref: HEAD
 
-      - name: Validate outputs
+      - name: Validate previous-tags-source outputs
         env:
           CHANGES_JSON: ${{ steps.test.outputs.changes_json }}
+          BUILD_CHANGES_JSON: ${{ steps.test.outputs.build_changes_json }}
+          TEST_CHANGES_JSON: ${{ steps.test.outputs.test_changes_json }}
+          DEPLOY_CHANGES_JSON: ${{ steps.test.outputs.deploy_changes_json }}
           COMPONENTS_JSON: ${{ steps.test.outputs.components_json }}
+          DEPLOYABLE_COMPONENTS_JSON: ${{ steps.test.outputs.deployable_components_json }}
+          RESULTS_FILE: ${{ steps.test.outputs.results_file }}
         run: ./actions/component-change-detection/scripts/validate-outputs.sh
+
+      - name: Test Component Change Detection (base-sha + test-base-sha + preview)
+        id: test-base-sha
+        uses: ./actions/component-change-detection
+        with:
+          config-file: actions/component-change-detection/test-fixtures/.component-deps.yaml
+          base-sha: HEAD
+          test-base-sha: HEAD
+          target-ref: HEAD
+          render-preview: true
+          output-file: ${{ runner.temp }}/base-sha-results.json
+
+      - name: Validate base-sha, test-base-sha, and preview outputs
+        env:
+          CHANGES_JSON: ${{ steps.test-base-sha.outputs.changes_json }}
+          BUILD_CHANGES_JSON: ${{ steps.test-base-sha.outputs.build_changes_json }}
+          TEST_CHANGES_JSON: ${{ steps.test-base-sha.outputs.test_changes_json }}
+          DEPLOY_CHANGES_JSON: ${{ steps.test-base-sha.outputs.deploy_changes_json }}
+          COMPONENTS_JSON: ${{ steps.test-base-sha.outputs.components_json }}
+          DEPLOYABLE_COMPONENTS_JSON: ${{ steps.test-base-sha.outputs.deployable_components_json }}
+          ANY_BUILD_CHANGED: ${{ steps.test-base-sha.outputs.any_build_changed }}
+          ANY_TEST_CHANGED: ${{ steps.test-base-sha.outputs.any_test_changed }}
+          CHANGED_BUILD_COMPONENTS_JSON: ${{ steps.test-base-sha.outputs.changed_build_components_json }}
+          CHANGED_TEST_COMPONENTS_JSON: ${{ steps.test-base-sha.outputs.changed_test_components_json }}
+          RESULTS_FILE: ${{ steps.test-base-sha.outputs.results_file }}
+          TEST_RESULTS_FILE: ${{ steps.test-base-sha.outputs.test_results_file }}
+          PREVIEW_FILE: ${{ steps.test-base-sha.outputs.preview_file }}
+        run: |
+          ./actions/component-change-detection/scripts/validate-outputs.sh
+          test "${ANY_BUILD_CHANGED}" = "false"
+          test "${ANY_TEST_CHANGED}" = "false"
+          test "${CHANGED_BUILD_COMPONENTS_JSON}" = "[]"
+          test "${CHANGED_TEST_COMPONENTS_JSON}" = "[]"
+          test -s "${TEST_RESULTS_FILE}"
+          test -s "${PREVIEW_FILE}"
+          grep -q "<!-- component-change-detection:preview -->" "${PREVIEW_FILE}"
