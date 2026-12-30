@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
-      contents: write # Needed to create releases and tags
-      pull-requests: write # Needed to create release PRs
+      contents: read
+      id-token: write # Needed to get the GitHub App token from Vault
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -22,9 +22,19 @@ jobs:
         with:
           egress-policy: audit
 
+      # Release tags are protected by the `restrict-release-tags` ruleset, and
+      # this App is its only bypass actor. Both steps below create or move tags,
+      # so both need this token instead of the default `GITHUB_TOKEN`.
+      - name: Get GitHub App token
+        id: get-github-app-token
+        uses: grafana/shared-workflows/actions/create-github-app-token@5bbb526b1728ca57fbe1750c4c27ab6ab06171c2 # create-github-app-token/v1.0.0
+        with:
+          github_app: grafana-shared-workflows-release
+
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         id: release
         with:
+          token: ${{ steps.get-github-app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           target-branch: ${{ github.ref_name }}
@@ -45,6 +55,7 @@ jobs:
         env:
           RELEASES: ${{ toJSON(steps.release.outputs) }}
         with:
+          github-token: ${{ steps.get-github-app-token.outputs.token }}
           script: |
             const createOrUpdateTag = async (tag, sha) => {
               const ref = `refs/tags/${tag}`;
