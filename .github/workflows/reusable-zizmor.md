@@ -103,9 +103,9 @@ jobs:
 
 | Name                             | Type    | Required | Default               | Description                                                                                                                                                                                                                   |
 | -------------------------------- | ------- | -------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `always-use-default-config`      | boolean | No       | `false`               | Whether to always use the default configuration. When `false`, `.zizmor.yml` or `.github/zizmor.yml` will be used, if present.                                                                                                |
-| `auto-delete-dangerous-branches` | boolean | No       | `false`               | If true, automatically delete non-default branches on push events when zizmor finds dangerous-triggers findings. Sends a Slack notification before deletion. Caller must grant contents:write and id-token:write permissions. |
-| `auto-delete-slack-channel-id`   | string  | No       |                       | Slack channel ID to notify before deleting a branch. Required when `auto-delete-dangerous-branches` is `true`.                                                                                                                |
+| `always-use-default-config`      | boolean | No       | `false`               | Whether to always use the default configuration. When `false`, the first available of `.github/zizmor.yml`, `.github/zizmor.yaml`, `zizmor.yml`, or `zizmor.yaml` will be used.                                               |
+| `auto-delete-dangerous-branches` | boolean | No       | `false`               | If true, automatically delete branches for pull_request_target or workflow_run findings on pull requests and non-default branch pushes. Sends a Slack notification with the outcome. Needs contents:write and id-token:write. |
+| `auto-delete-slack-channel-id`   | string  | No       |                       | Slack channel ID for branch deletion notifications. Required when `auto-delete-dangerous-branches` is `true`.                                                                                                                 |
 | `extra-args`                     | string  | No       |                       | Extra arguments to pass to Zizmor                                                                                                                                                                                             |
 | `fail-severity`                  | string  | No       | `high`                | Fail the build if any result is at or above this severity [possible values: never, any, informational, low, medium, high]                                                                                                     |
 | `github-token`                   | string  | No       | `${{ github.token }}` | Use a different token to the default                                                                                                                                                                                          |
@@ -136,12 +136,9 @@ When `send-bench-metrics` is true (default), the workflow runs a second job afte
 
 ## Auto-delete branches with dangerous triggers
 
-When `auto-delete-dangerous-branches` is `true`, the workflow runs an additional job after analysis on **`push` events to non-default branches** only. If the SARIF output contains any `dangerous-triggers` finding (for example `pull_request_target`, `issue_comment`, `issues`, or `workflow_run`), the job:
+With `auto-delete-dangerous-branches` enabled, `pull_request_target` and `workflow_run` findings can trigger deletion on pull requests and pushes to non-default branches. The job attempts deletion through the GitHub API and sends the outcome to Slack with the branch name, actor, commit, and workflow run link.
 
-1. Sends a Slack notification with branch name, pusher, commit, and a link to the workflow run.
-2. Deletes the branch via the GitHub API.
-
-These triggers can be exploitable as soon as they exist on any branch, so deletion closes the attack window without waiting for a human review.
+GitHub runs `issue_comment` workflows from the default branch. Those findings are included in the scan results and count toward the configured `fail-severity`.
 
 **Caller permissions:** Grant `contents: write` and `id-token: write` on the job that calls this reusable workflow. `contents: write` is required for branch deletion. `id-token: write` is required by the Slack helper to fetch the shared Slack token from Vault.
 
@@ -187,9 +184,9 @@ uses: actions/checkout@v3 # zizmor: ignore[artipacked]
 
 [zizmor-ignore-comment]: https://woodruffw.github.io/zizmor/usage/#with-comments
 
-## Repo-local `zizmor.yml` policy gate
+## Repo-local zizmor configuration policy gate
 
-When `always-use-default-config` is `false` and the calling repository uses a **repo-local** `zizmor.yml` or `.github/zizmor.yml` (so zizmor discovers that file instead of the Grafana default from `shared-workflows`), the workflow **validates that file before running zizmor**. If validation fails, the job stops and zizmor is not executed. Validation uses the composite action [`actions/validate-zizmor-config`](../../actions/validate-zizmor-config) from this repository, **hash-pinned** in `reusable-zizmor.yml` to satisfy pinning checks (bump that SHA when you change the action). **Set up Zizmor configuration** writes the path to validate as step output `repo-local-zizmor-config` when a repo-local file is used; that is separate from `zizmor-config`, which is only set when the run uses **`--config`** with the Grafana default shipped in [`actions/zizmor-collection-paths`](../../actions/zizmor-collection-paths/default-zizmor.yml).
+When `always-use-default-config` is `false` and the calling repository uses a **repo-local** config (`.github/zizmor.yml`, `.github/zizmor.yaml`, `zizmor.yml`, or `zizmor.yaml`) (so zizmor discovers that file instead of the Grafana default from `shared-workflows`), the workflow **validates that file before running zizmor**. If validation fails, the job stops and zizmor is not executed. Validation uses the composite action [`actions/validate-zizmor-config`](../../actions/validate-zizmor-config) from this repository, **hash-pinned** in `reusable-zizmor.yml` to satisfy pinning checks (bump that SHA when you change the action). **Set up Zizmor configuration** writes the path to validate as step output `repo-local-zizmor-config` when a repo-local file is used; that is separate from `zizmor-config`, which is only set when the run uses **`--config`** with the Grafana default shipped in [`actions/zizmor-collection-paths`](../../actions/zizmor-collection-paths/default-zizmor.yml).
 
 The gate is **skipped** when:
 
@@ -205,10 +202,27 @@ The policy rejects configs that:
 
 Inline `# zizmor: ignore[...]` comments in workflow files are unchanged; this gate applies only to the repo-local YAML config file.
 
+## GitHub Actions workflow lockfiles (opt-in)
+
+With zizmor v1.32.0, a repository opts in by committing
+`.github/workflows/actions.lock`. The shared check reads it automatically, even
+with `extra-args: --offline` or `.github/zizmor-collection-ignore`. No local
+`zizmor.yml`, workflow input, or global option is needed.
+
+From the repository root, run `gh actions-lock` to onboard all workflows, or
+`gh actions-lock .github/workflows/ci.yml` for one workflow. Review and commit
+the generated lockfile. Add `gh actions-lock --verify` to the repository's PR
+checks so a stale lockfile is caught before merge. See [GitHub's setup guide](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies).
+
+Zizmor treats workflows listed in the lockfile as pinned for `unpinned-uses`.
+Lockfiles do not cover reusable workflow calls, standalone composite actions,
+or Docker images, which still need manual pinning. Zizmor's lockfile support is
+experimental; see its [current limitations](https://docs.zizmor.sh/usage/#workflow-lockfiles).
+
 ## Configuration
 
-zizmor [can be configured][zizmor-config] with a `zizmor.yml` or
-`.github/zizmor.yml` file in the repository. With this, [findings or entire
+zizmor [can be configured][zizmor-config] with `.github/zizmor.yml`, `.github/zizmor.yaml`,
+`zizmor.yml`, or `zizmor.yaml` in the repository (in that priority order). With these, [findings or entire
 files can be ignored][zizmor-ignore-config].
 
 [zizmor-config]: https://woodruffw.github.io/zizmor/configuration/
