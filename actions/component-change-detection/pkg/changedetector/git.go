@@ -6,55 +6,86 @@ import (
 	"strings"
 )
 
-// GitOperations defines the interface for git operations needed by the detector
+// GitOperations defines the git queries required by the detector.
 type GitOperations interface {
-	// GetChangedFiles returns files changed between two git refs
-	GetChangedFiles(from, to string) ([]string, error)
-	// RefExists checks if a git ref exists
 	RefExists(ref string) (bool, error)
-	// GetCommitsBetween returns the list of commits between two refs (from..to)
 	GetCommitsBetween(from, to string) ([]string, error)
-	// GetFilesChangedInCommit returns the files changed in a specific commit
 	GetFilesChangedInCommit(commit string) ([]string, error)
+	NewestCommit(refs []string) (string, error)
 }
 
-// DefaultGitOps implements GitOperations using the git CLI
+type refExistsCacheEntry struct {
+	exists bool
+	err    error
+}
+
+type stringSliceCacheEntry struct {
+	items []string
+	err   error
+}
+
+type cachedGitOps struct {
+	base                GitOperations
+	refExistsCache      map[string]refExistsCacheEntry
+	commitsBetweenCache map[string]stringSliceCacheEntry
+	filesInCommitCache  map[string]stringSliceCacheEntry
+}
+
+func newCachedGitOps(base GitOperations) *cachedGitOps {
+	return &cachedGitOps{
+		base:                base,
+		refExistsCache:      make(map[string]refExistsCacheEntry),
+		commitsBetweenCache: make(map[string]stringSliceCacheEntry),
+		filesInCommitCache:  make(map[string]stringSliceCacheEntry),
+	}
+}
+
+func (c *cachedGitOps) RefExists(ref string) (bool, error) {
+	if entry, ok := c.refExistsCache[ref]; ok {
+		return entry.exists, entry.err
+	}
+	exists, err := c.base.RefExists(ref)
+	c.refExistsCache[ref] = refExistsCacheEntry{exists: exists, err: err}
+	return exists, err
+}
+
+func (c *cachedGitOps) GetCommitsBetween(from, to string) ([]string, error) {
+	key := from + ".." + to
+	if entry, ok := c.commitsBetweenCache[key]; ok {
+		return entry.items, entry.err
+	}
+	commits, err := c.base.GetCommitsBetween(from, to)
+	c.commitsBetweenCache[key] = stringSliceCacheEntry{items: commits, err: err}
+	return commits, err
+}
+
+func (c *cachedGitOps) GetFilesChangedInCommit(commit string) ([]string, error) {
+	if entry, ok := c.filesInCommitCache[commit]; ok {
+		return entry.items, entry.err
+	}
+	files, err := c.base.GetFilesChangedInCommit(commit)
+	c.filesInCommitCache[commit] = stringSliceCacheEntry{items: files, err: err}
+	return files, err
+}
+
+func (c *cachedGitOps) NewestCommit(refs []string) (string, error) {
+	return c.base.NewestCommit(refs)
+}
+
+// DefaultGitOps implements GitOperations by shelling out to git.
 type DefaultGitOps struct{}
 
-// NewGitOps creates a new DefaultGitOps instance
+// NewGitOps creates a new DefaultGitOps instance.
 func NewGitOps() *DefaultGitOps {
 	return &DefaultGitOps{}
 }
 
-// GetChangedFiles returns files changed between two git refs
-func (g *DefaultGitOps) GetChangedFiles(from, to string) ([]string, error) {
-	// Use -z for null-terminated output to handle filenames with spaces/newlines
-	cmd := exec.Command("git", "diff", "--name-only", "-z", from, to)
-	output, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get changed files: %w", err)
-	}
-
-	// Split on null byte and filter empty strings
-	files := strings.Split(string(output), "\x00")
-	result := make([]string, 0, len(files))
-	for _, file := range files {
-		if file != "" {
-			result = append(result, file)
-		}
-	}
-
-	return result, nil
-}
-
-// RefExists checks if a git ref (commit, tag, branch) exists
+// RefExists checks whether a git ref exists in the local repository.
 func (g *DefaultGitOps) RefExists(ref string) (bool, error) {
 	cmd := exec.Command("git", "rev-parse", "--verify", ref)
 	err := cmd.Run()
 	if err != nil {
-		// rev-parse returns non-zero if ref doesn't exist
 		if exitErr, ok := err.(*exec.ExitError); ok {
-			// Exit code 128 or 1 means ref doesn't exist
 			if exitErr.ExitCode() == 128 || exitErr.ExitCode() == 1 {
 				return false, nil
 			}
@@ -64,13 +95,10 @@ func (g *DefaultGitOps) RefExists(ref string) (bool, error) {
 	return true, nil
 }
 
-// GetCommitsBetween returns the list of commits between two refs (from..to)
-// Returns commits in chronological order (oldest first)
+// GetCommitsBetween returns commits in chronological order between from and to.
 func (g *DefaultGitOps) GetCommitsBetween(from, to string) ([]string, error) {
-	// Use git rev-list to get commits between from and to
-	// The syntax "from..to" means "commits reachable from 'to' but not from 'from'"
-	// --reverse returns commits in chronological order (oldest first)
-	cmd := exec.Command("git", "rev-list", "--reverse", fmt.Sprintf("%s..%s", from, to))
+	rangeKey := fmt.Sprintf("%s..%s", from, to)
+	cmd := exec.Command("git", "rev-list", "--reverse", rangeKey)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get commits between %s and %s: %w", from, to, err)
@@ -80,24 +108,19 @@ func (g *DefaultGitOps) GetCommitsBetween(from, to string) ([]string, error) {
 	if len(commits) == 1 && commits[0] == "" {
 		return []string{}, nil
 	}
-
 	return commits, nil
 }
 
-// GetFilesChangedInCommit returns the files changed in a specific commit
+// GetFilesChangedInCommit returns all file paths modified by commit.
 func (g *DefaultGitOps) GetFilesChangedInCommit(commit string) ([]string, error) {
-	// Use git diff-tree to get files changed in this commit
-	// --no-commit-id: suppress commit ID output
-	// --name-only: show only file names
-	// -z: null-terminated output for safe filename handling
-	// -r: recurse into sub-trees
-	cmd := exec.Command("git", "diff-tree", "--no-commit-id", "--name-only", "-z", "-r", commit)
+	// -m --first-parent ensures merge commits report files changed relative to the target branch.
+	// --no-renames avoids reading blobs on partial clones and reports both old and new paths.
+	cmd := exec.Command("git", "log", "-1", "--format=", "--name-only", "-z", "-m", "--first-parent", "--no-renames", commit)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get files changed in commit %s: %w", commit, err)
 	}
 
-	// Split on null byte and filter empty strings
 	files := strings.Split(string(output), "\x00")
 	result := make([]string, 0, len(files))
 	for _, file := range files {
@@ -105,67 +128,19 @@ func (g *DefaultGitOps) GetFilesChangedInCommit(commit string) ([]string, error)
 			result = append(result, file)
 		}
 	}
-
 	return result, nil
 }
 
-// MockGitOps is a mock implementation of GitOperations for testing
-type MockGitOps struct {
-	ChangedFiles               map[string]map[string][]string // from -> to -> files
-	ExistingRefs               map[string]bool
-	CommitsBetween             map[string]map[string][]string // from -> to -> commits
-	FilesInCommit              map[string][]string            // commit -> files
-	GetChangedFilesErr         error
-	RefExistsErr               error
-	GetCommitsBetweenErr       error
-	GetFilesChangedInCommitErr error
-}
-
-func (m *MockGitOps) GetChangedFiles(from, to string) ([]string, error) {
-	if m.GetChangedFilesErr != nil {
-		return nil, m.GetChangedFilesErr
+// NewestCommit returns the most recent commit among refs.
+func (g *DefaultGitOps) NewestCommit(refs []string) (string, error) {
+	if len(refs) == 0 {
+		return "", nil
 	}
-	if m.ChangedFiles == nil {
-		return []string{}, nil
+	args := append([]string{"rev-list", "-n", "1"}, refs...)
+	cmd := exec.Command("git", args...)
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("failed to find newest commit: %w", err)
 	}
-	if files, ok := m.ChangedFiles[from][to]; ok {
-		return files, nil
-	}
-	return []string{}, nil
-}
-
-func (m *MockGitOps) RefExists(ref string) (bool, error) {
-	if m.RefExistsErr != nil {
-		return false, m.RefExistsErr
-	}
-	if m.ExistingRefs == nil {
-		return true, nil
-	}
-	return m.ExistingRefs[ref], nil
-}
-
-func (m *MockGitOps) GetCommitsBetween(from, to string) ([]string, error) {
-	if m.GetCommitsBetweenErr != nil {
-		return nil, m.GetCommitsBetweenErr
-	}
-	if m.CommitsBetween == nil {
-		return []string{}, nil
-	}
-	if commits, ok := m.CommitsBetween[from][to]; ok {
-		return commits, nil
-	}
-	return []string{}, nil
-}
-
-func (m *MockGitOps) GetFilesChangedInCommit(commit string) ([]string, error) {
-	if m.GetFilesChangedInCommitErr != nil {
-		return nil, m.GetFilesChangedInCommitErr
-	}
-	if m.FilesInCommit == nil {
-		return []string{}, nil
-	}
-	if files, ok := m.FilesInCommit[commit]; ok {
-		return files, nil
-	}
-	return []string{}, nil
+	return strings.TrimSpace(string(output)), nil
 }

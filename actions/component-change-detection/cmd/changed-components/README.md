@@ -266,10 +266,10 @@ for each component.
 
 ```json
 {
-  "grafana_com_api": true,
-  "dashboards_api": false,
-  "marketplaces_api": true,
-  "plugins_api": false
+  "apiserver": true,
+  "controller": false,
+  "migrator": true,
+  "worker": false
 }
 ```
 
@@ -277,21 +277,21 @@ for each component.
 
 ```json
 {
-  "grafana_com_api": [
+  "apiserver": [
     {
-      "file": "packages/grafana-com-base/api/routes/users.ts",
+      "file": "cmd/apiserver/routes/users.go",
       "commit": "def456"
     },
-    { "file": "packages/grafana-com-base/package.json", "commit": "def456" }
+    { "file": "cmd/apiserver/main.go", "commit": "def456" }
   ],
-  "dashboards_api": [],
-  "marketplaces_api": [
+  "controller": [],
+  "migrator": [
     {
-      "file": "packages/grafana-com-marketplaces-api/src/index.ts",
+      "file": "migrations/001_add_table.sql",
       "commit": "abc123"
     }
   ],
-  "plugins_api": []
+  "worker": []
 }
 ```
 
