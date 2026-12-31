@@ -7,6 +7,8 @@
 # - REPO_OWNER => Repository owner/org (only required for v2)
 # - COMMON_SECRETS => Common secrets (in the <mount>/data/common/<path> vault path): {{ Env Variable Name }}={{ Secret Path }}:{{ Secret Key }}
 # - REPO_SECRETS => Repo secrets (in the <mount>/data/repo/${REPO}/<path> vault path): {{ Env Variable Name }}={{ Secret Path }}:{{ Secret Key }}
+# - OPERATION => CI gates operation. Cannot be combined with COMMON_SECRETS or REPO_SECRETS, and needs v1
+# - OPERATION_SECRETS => Operation secrets (in the ci/data/operations/${OPERATION}/<path> vault path): {{ Env Variable Name }}={{ Secret Path }}:{{ Secret Key }}
 # Output format: "{{ Secret Path }} {{ Secret Key }} | {{ Env Variable Name }}" in the $GITHUB_OUTPUT file
 
 # Check if the REPO environment variable is set
@@ -35,7 +37,27 @@ else
 	MOUNT="ci"
 fi
 
-readonly COMMON_SECRETS GITHUB_OUTPUT MOUNT REPO REPO_OWNER REPO_SECRETS VERSION
+# An operation has its own Vault role, and a login uses one role.
+if [ -n "$OPERATION" ] || [ -n "$OPERATION_SECRETS" ]; then
+	if [ -z "$OPERATION" ] || [ -z "$OPERATION_SECRETS" ]; then
+		echo "Error: operation and operation_secrets must be set together."
+		exit 1
+	fi
+	if [ -n "$COMMON_SECRETS" ] || [ -n "$REPO_SECRETS" ]; then
+		echo "Error: operation_secrets cannot be combined with common_secrets or repo_secrets. Use a separate step."
+		exit 1
+	fi
+	if [ "$VERSION" = "v2" ]; then
+		echo "Error: operation_secrets are only supported with version v1."
+		exit 1
+	fi
+	if [[ ! $OPERATION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+		echo "Error: invalid operation name."
+		exit 1
+	fi
+fi
+
+readonly COMMON_SECRETS GITHUB_OUTPUT MOUNT OPERATION OPERATION_SECRETS REPO REPO_OWNER REPO_SECRETS VERSION
 
 RESULT=""
 tier=open
@@ -70,6 +92,19 @@ if [ -n "$REPO_SECRETS" ]; then
 		fi
 		RESULT="${RESULT}${MOUNT}/data/repo/$REPO/$secret_path $secret_key | $env_variable_name;"$'\n'
 	done
+fi
+
+# Translate the operation secrets
+if [ -n "$OPERATION" ]; then
+	tier=operation
+	for operation_secret in $OPERATION_SECRETS; do
+		split_string "$operation_secret"
+		RESULT="${RESULT}${MOUNT}/data/operations/$OPERATION/$secret_path $secret_key | $env_variable_name;"$'\n'
+	done
+	if [ -z "$RESULT" ]; then
+		echo "Error: operation_secrets is empty."
+		exit 1
+	fi
 fi
 
 readonly RESULT

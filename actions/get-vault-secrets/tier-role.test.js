@@ -68,3 +68,83 @@ test("only annotates refused Vault logins with Vault errors", () => {
   expect(roles.isVaultRefusal(message(403, "proxy unavailable"))).toBe(false);
   expect(roles.isVaultRefusal("Unable to retrieve result")).toBe(false);
 });
+
+const operationRole = (claims) =>
+  roles.selectRole(
+    { VERSION: "v1", TIER: "operation", OPERATION: "publish_plugin" },
+    {
+      repository: "grafana/my-plugin",
+      repository_owner_id: "7195757",
+      ...claims,
+    },
+  );
+
+for (const branch of ["main", "master"]) {
+  test(`an operation on ${branch} uses the shared role`, () => {
+    expect(operationRole({ ref: `refs/heads/${branch}` })).toEqual({
+      role: "blessed-publish_plugin",
+    });
+  });
+}
+
+// The expected names were computed with Terraform, which names the Vault roles.
+for (const [name, claims, role] of [
+  [
+    "a tag",
+    { ref: "refs/tags/v1.0.0" },
+    "blessed-publish_plugin-grafana-my-plugin-2b86c0c0",
+  ],
+  [
+    "a tag named main",
+    { ref: "refs/tags/main" },
+    "blessed-publish_plugin-grafana-my-plugin-2b86c0c0",
+  ],
+  [
+    "another branch",
+    { ref: "refs/heads/release/1.0" },
+    "blessed-publish_plugin-grafana-my-plugin-2b86c0c0",
+  ],
+  [
+    "an empty ref",
+    { ref: "" },
+    "blessed-publish_plugin-grafana-my-plugin-2b86c0c0",
+  ],
+  [
+    "main in another org",
+    {
+      ref: "refs/heads/main",
+      repository: "example-org/my-plugin",
+      repository_owner_id: "1",
+    },
+    "blessed-publish_plugin-example-org-my-plugin-b44ca264",
+  ],
+]) {
+  test(`an operation on ${name} uses the repository's own role`, () => {
+    expect(operationRole(claims)).toEqual({ role });
+  });
+}
+
+test("an operation needs a name and a repository claim", () => {
+  const error = "Vault role of the operation";
+  expect(() => operationRole({ repository: undefined })).toThrow(error);
+  expect(() =>
+    roles.selectRole(
+      { VERSION: "v1", TIER: "operation", OPERATION: "" },
+      { ref: "refs/heads/main", repository: "grafana/my-plugin" },
+    ),
+  ).toThrow(error);
+});
+
+test("a refused operation says what to check", () => {
+  const message = roles.operationGuidance("publish_plugin", "blessed-x");
+  for (const part of [
+    "role blessed-x",
+    "operation publish_plugin",
+    "operation's environment",
+    "blessed workflow",
+    "allowed event",
+    "config in deployment_tools",
+  ]) {
+    expect(message).toContain(part);
+  }
+});

@@ -26,6 +26,21 @@ inputs:
         ENVVAR1=secretpath:key
         ENVVAR2=secretpath:key2
       ```
+  operation:
+    description: |
+      CI gates operation to read secrets for, as named in its catalog entry. Only works inside
+      the operation's blessed workflow. Requires `operation_secrets`, and cannot be combined
+      with `repo_secrets`, `common_secrets` or `version: v2`.
+  operation_secrets:
+    description: |
+      Operation secrets mapping. Only Grafana Labs employees can list these secrets in Vault.
+      These secrets are stored in the `ci/data/operations/<operation>/<secret path>` path in Vault.
+      Ex:
+      ```
+      operation_secrets: |
+        ENVVAR1=secretpath:key
+        ENVVAR2=secretpath:key2
+      ```
 
   vault_instance:
     description: |
@@ -70,6 +85,8 @@ runs:
       env:
         REPO_SECRETS: ${{ inputs.repo_secrets }}
         COMMON_SECRETS: ${{ inputs.common_secrets }}
+        OPERATION: ${{ inputs.operation }}
+        OPERATION_SECRETS: ${{ inputs.operation_secrets }}
         REPO: ${{ github.repository }}
         REPO_OWNER: ${{ github.repository_owner }}
         VERSION: ${{ inputs.version }}
@@ -81,6 +98,7 @@ runs:
         TIER: ${{ steps.translate-secrets.outputs.tier }}
         VERSION: ${{ inputs.version }}
         OWNER: ${{ github.repository_owner }}
+        OPERATION: ${{ inputs.operation }}
       with:
         script: |
           const getIDToken = require(`${process.env.GITHUB_ACTION_PATH}/get-id-token.js`);
@@ -110,12 +128,15 @@ runs:
         ignoreNotFound: ${{ inputs.ignore_missing }}
 
     - name: Explain a refused Vault login
-      if: failure() && steps.translate-secrets.outputs.tier == 'prod' && steps.import-secrets.outcome == 'failure' && startsWith(steps.import-secrets.outputs.errorMessage, 'failed to retrieve vault token.')
+      if: failure() && contains(fromJSON('["prod", "operation"]'), steps.translate-secrets.outputs.tier) && steps.import-secrets.outcome == 'failure' && startsWith(steps.import-secrets.outputs.errorMessage, 'failed to retrieve vault token.')
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         VERSION: ${{ inputs.version }}
+        OPERATION: ${{ inputs.operation }}
+        ROLE: ${{ steps.get-github-jwt-token.outputs.role }}
         LOGIN_ERROR: ${{ steps.import-secrets.outputs.errorMessage }}
       with:
         script: |
-          const { isVaultRefusal, guidance } = require(`${process.env.GITHUB_ACTION_PATH}/tier-role.js`);
-          if (isVaultRefusal(process.env.LOGIN_ERROR)) core.error(guidance(process.env.VERSION));
+          const { isVaultRefusal, guidance, operationGuidance } = require(`${process.env.GITHUB_ACTION_PATH}/tier-role.js`);
+          const { LOGIN_ERROR, OPERATION, ROLE, VERSION } = process.env;
+          if (isVaultRefusal(LOGIN_ERROR)) core.error(OPERATION ? operationGuidance(OPERATION, ROLE) : guidance(VERSION));
