@@ -18,6 +18,16 @@ teardown() {
 	rm -f "$GITHUB_OUTPUT"
 }
 
+# $1 is the expected error, the rest are inputs as NAME=value.
+assert_rejected() {
+	local error=$1
+	shift
+	run env "$@" ./translate-secrets.bash
+	[ "$status" -ne 0 ]
+	[[ "${lines[0]}" = *"$error"* ]]
+	[ ! -s "$GITHUB_OUTPUT" ]
+}
+
 @test "Check if REPO environment variable is set" {
 	REPO="" run ./translate-secrets.bash
 	[ "$status" -ne 0 ]
@@ -92,4 +102,39 @@ tier=prod" ]
 	REPO_SECRETS="A=open/service:key broken" run ./translate-secrets.bash
 	[ "$status" -ne 0 ]
 	[ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "Translate operation secrets" {
+	run env COMMON_SECRETS= REPO_SECRETS= OPERATION=publish_plugin OPERATION_SECRETS="A=token:prod
+B=sub/token:key" ./translate-secrets.bash
+	[ "$status" -eq 0 ]
+	[ "$(cat "$GITHUB_OUTPUT")" = "secrets<<EOF
+ci/data/operations/publish_plugin/token prod | A;
+ci/data/operations/publish_plugin/sub/token key | B;
+EOF
+tier=operation" ]
+}
+
+@test "Reject an operation without secrets, and the reverse" {
+	local none=(COMMON_SECRETS= REPO_SECRETS=)
+	assert_rejected "must be set together" "${none[@]}" OPERATION=publish_plugin
+	assert_rejected "must be set together" "${none[@]}" OPERATION_SECRETS=A=token:key
+	assert_rejected "operation_secrets is empty" "${none[@]}" OPERATION=publish_plugin OPERATION_SECRETS=$' \n'
+}
+
+@test "Reject operation secrets next to common or repo secrets" {
+	local operation=(OPERATION=publish_plugin OPERATION_SECRETS=A=token:key)
+	assert_rejected "cannot be combined" "${operation[@]}" COMMON_SECRETS=
+	assert_rejected "cannot be combined" "${operation[@]}" REPO_SECRETS=
+}
+
+@test "Reject operation secrets on v2" {
+	assert_rejected "only supported with version v1" COMMON_SECRETS= REPO_SECRETS= VERSION=v2 \
+		OPERATION=publish_plugin OPERATION_SECRETS=A=token:key
+}
+
+@test "Reject an invalid operation name" {
+	for name in ".." "../common" "a/b" "a b" "*"; do
+		assert_rejected "invalid operation name" COMMON_SECRETS= REPO_SECRETS= OPERATION="$name" OPERATION_SECRETS=A=token:key
+	done
 }
