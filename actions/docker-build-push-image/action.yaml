@@ -292,7 +292,7 @@ runs:
       uses: cloudsmith-io/cloudsmith-cli-action@588ab68e633b5d891e63f9135ec265c053f2fedf # v3.5.1 trufflehog:ignore
       with:
         oidc-namespace: ${{ inputs.cloudsmith-namespace }}
-        oidc-service-slug: ${{ steps.setup-cloudsmith-vars.outputs.service-slug }}
+        oidc-service-slug: ${{ steps.setup-cloudsmith-vars.outputs.service_slug }}
         export-auth-token: "true"
         configure-environment: "false"
         verify-auth: "true"

@@ -38,7 +38,7 @@ service_slug="${CLOUDSMITH_SERVICE_SLUG}"
 if [ -z "${service_slug}" ]; then
   service_slug="${gh_repo_name//_/-}-ci"
 fi
-echo "service-slug=${service_slug}" | tee -a "${GITHUB_OUTPUT}"
+echo "service_slug=${service_slug}" | tee -a "${GITHUB_OUTPUT}"
 
 ########################################
 # Build image path. The registry host already identifies the workspace, so the
